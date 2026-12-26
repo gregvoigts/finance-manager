@@ -10,6 +10,6 @@ public static class HealthEndpoints
         api.MapGet("/health", async (AppDbContext db, CancellationToken cancellationToken) =>
             (await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any()
                 ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
-                : Results.Ok());
+                : Results.Ok()).AllowAnonymous();
     }
 }

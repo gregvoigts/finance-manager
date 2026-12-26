@@ -24,9 +24,21 @@ You need Docker with the Compose plugin on an x86 machine.
 
 3. Open `http://<server>:8080`. To use another port, change `APP_PORT` in `.env`.
 
+4. Set your name and password on the page that appears. Do this right away: the first visitor becomes the admin.
+
 To update, get the new version of the code and repeat step 2. The app updates its database on startup.
 
 All data is in the Docker volume `finance-manager_db-data` and survives replacing the containers. `docker compose down -v` deletes it. Only the app is reachable from the network; Postgres is not.
+
+## Resetting the password
+
+Run this in the directory with `compose.yaml` while the app is running, and enter the new password when asked:
+
+```sh
+docker compose exec app dotnet FinanceManager.dll reset-password
+```
+
+It also shows your user name and logs out all browsers.
 
 ## Development
 
