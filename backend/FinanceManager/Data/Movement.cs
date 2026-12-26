@@ -19,11 +19,15 @@ public class Movement
     /// <summary>Null if and only if there is no category.</summary>
     public Categorizer? CategorizedBy { get; set; }
 
+    /// <summary>The AI's own estimate in percent of how likely its categorization is correct. Null if it made none.</summary>
+    public int? Confidence { get; set; }
+
     /// <summary>Call it whenever a transaction becomes a transfer.</summary>
     public void RemoveCategory()
     {
         CategoryId = null;
         CategorizedBy = null;
+        Confidence = null;
     }
 }
 

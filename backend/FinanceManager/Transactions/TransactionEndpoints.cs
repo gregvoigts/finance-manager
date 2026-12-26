@@ -19,6 +19,7 @@ public static class TransactionEndpoints
     /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
     /// matches. A transfer is seen from the filtered account, otherwise from the sender if that side matches.
     /// A parent category includes its subcategories. Transfers have no category but do not count as uncategorized.
+    /// Whether an AI categorization is uncertain depends on the current threshold.
     /// </summary>
     private static async Task<object> ListAsync(
         ClaimsPrincipal user,
@@ -31,9 +32,15 @@ public static class TransactionEndpoints
         bool pending = false,
         int? categoryId = null,
         bool uncategorized = false,
+        bool ai = false,
+        bool uncertain = false,
         int limit = 200)
     {
         var userId = user.GetId();
+        var threshold = await db.AiSettings
+            .Where(settings => settings.UserId == userId)
+            .Select(settings => (int?)settings.ConfidenceThreshold)
+            .SingleOrDefaultAsync(cancellationToken) ?? AiSettings.DefaultConfidenceThreshold;
         var sides = db.MovementSides.Where(side =>
             side.Account.UserId == userId
             && (accountId == null || side.AccountId == accountId)
@@ -42,7 +49,9 @@ public static class TransactionEndpoints
             && (!pending || side.Pending)
             && (categoryId == null
                 || side.Movement.CategoryId == categoryId || side.Movement.Category!.ParentId == categoryId)
-            && (!uncategorized || (side.Movement.CategoryId == null && side.Movement.Sides.Count == 1)));
+            && (!uncategorized || (side.Movement.CategoryId == null && side.Movement.Sides.Count == 1))
+            && (!ai || side.Movement.CategorizedBy == Categorizer.Ai)
+            && (!uncertain || side.Movement.Confidence < threshold));
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
@@ -84,6 +93,8 @@ public static class TransactionEndpoints
                     side.Pending,
                     side.Movement.CategoryId,
                     side.Movement.CategorizedBy,
+                    side.Movement.Confidence,
+                    Uncertain = side.Movement.Confidence != null && side.Movement.Confidence < threshold,
                 })
                 .ToListAsync(cancellationToken),
             Total = await sides.CountAsync(cancellationToken),
@@ -118,6 +129,7 @@ public static class TransactionEndpoints
         {
             movement.CategoryId = input.CategoryId;
             movement.CategorizedBy = Categorizer.User;
+            movement.Confidence = null;
         }
         else
         {

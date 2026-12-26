@@ -44,6 +44,8 @@ It also shows your user name and logs out all browsers.
 
 The app can use any server with an OpenAI-compatible chat completions API. Enter it on the page "KI-Einstellungen", save, and select "Verbindung testen".
 
+After each import, the app asks the AI in the background for a category for every transaction without one. A button on the page "Umsätze" does the same on demand, for example after an error or a restart. That page also shows the last error.
+
 If you enter a cloud service, your transaction data leaves your home network. With a local model in LM Studio or Ollama, it does not. The cloud models that Ollama also offers do send it out.
 
 | | LM Studio | Ollama |
