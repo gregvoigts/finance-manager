@@ -12,14 +12,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Movement> Movements => Set<Movement>();
     public DbSet<MovementSide> MovementSides => Set<MovementSide>();
 
+    public DbSet<Category> Categories => Set<Category>();
+
     public DbSet<AiSettings> AiSettings => Set<AiSettings>();
 
     /// <summary>The session signing keys, kept here so that sessions survive replacing the app container.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <summary>
-    /// Begins a transaction that waits for the user's other ones begun here, so that imports and changes to the set of
-    /// accounts run one at a time.
+    /// Begins a transaction that waits for the user's other ones begun here, so that imports and changes to
+    /// accounts, categories or categorizations run one at a time.
     /// </summary>
     public async Task<IDbContextTransaction> BeginExclusiveAsync(int userId, CancellationToken cancellationToken)
     {
@@ -35,6 +37,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<AiSettings>().HasKey(settings => settings.UserId);
         modelBuilder.Entity<AiSettings>().HasOne<User>().WithOne().HasForeignKey<AiSettings>(settings => settings.UserId);
+
+        modelBuilder.Entity<Category>().HasOne<User>().WithMany().HasForeignKey(category => category.UserId);
 
         modelBuilder.Entity<Account>(account =>
         {

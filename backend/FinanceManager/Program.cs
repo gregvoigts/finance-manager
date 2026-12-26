@@ -1,6 +1,7 @@
 using FinanceManager.Accounts;
 using FinanceManager.Ai;
 using FinanceManager.Auth;
+using FinanceManager.Categories;
 using FinanceManager.Data;
 using FinanceManager.Health;
 using FinanceManager.Import;
@@ -37,6 +38,7 @@ api.MapHealth();
 api.MapAuth();
 api.MapAiSettings();
 api.MapAccounts();
+api.MapCategories();
 api.MapImport();
 api.MapTransactions();
 api.MapFallback("{**path}", () => Results.NotFound());

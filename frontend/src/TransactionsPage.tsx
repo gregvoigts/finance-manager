@@ -1,8 +1,9 @@
 import { Alert, Badge, Button, Checkbox, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { formatDate, formatMoney, useOverview } from './accounts'
 import { api } from './api'
+import { categoryOptions, useCategories } from './categories'
 
 interface Transaction {
   id: number
@@ -14,6 +15,8 @@ interface Transaction {
   purpose: string
   amount: number
   pending: boolean
+  /** Always null for a transfer. */
+  categoryId: number | null
 }
 
 interface TransactionList {
@@ -22,10 +25,24 @@ interface TransactionList {
 }
 
 const pageSize = 200
+/** The value of the category filter that is not a category's id. */
+const uncategorized = 'uncategorized'
 
 export function TransactionsPage() {
   const { overview, error: accountsError } = useOverview()
-  const [filter, setFilter] = useState({ search: '', accountId: '', from: '', to: '', pending: '' })
+  const [filter, setFilter] = useState({
+    search: '',
+    accountId: '',
+    from: '',
+    to: '',
+    pending: '',
+    categoryId: '',
+    uncategorized: '',
+  })
+  const { categories, error: categoriesError } = useCategories()
+  const options = useMemo(() => categoryOptions(categories ?? []), [categories])
+  const [version, setVersion] = useState(0)
+  const reload = useCallback(() => setVersion((current) => current + 1), [])
   const [limit, setLimit] = useState(pageSize)
   const [list, setList] = useState<TransactionList>()
   const [error, setError] = useState<string>()
@@ -52,12 +69,14 @@ export function TransactionsPage() {
     return () => {
       outdated = true
     }
-  }, [debouncedQuery])
+  }, [debouncedQuery, version])
 
   function changeFilter(change: Partial<typeof filter>) {
     setFilter((current) => ({ ...current, ...change }))
     setLimit(pageSize)
   }
+
+  const errorText = error ?? accountsError ?? categoriesError
 
   return (
     <Stack>
@@ -90,6 +109,21 @@ export function TransactionsPage() {
           value={filter.to}
           onChange={(event) => changeFilter({ to: event.currentTarget.value })}
         />
+        <Select
+          label="Kategorie"
+          placeholder="Alle Kategorien"
+          data={[{ value: uncategorized, label: 'Ohne Kategorie' }, ...options]}
+          value={filter.uncategorized ? uncategorized : filter.categoryId || null}
+          onChange={(value) =>
+            changeFilter(
+              value === uncategorized
+                ? { categoryId: '', uncategorized: 'true' }
+                : { categoryId: value ?? '', uncategorized: '' },
+            )
+          }
+          searchable
+          clearable
+        />
         <Checkbox
           label="Nur vorgemerkte"
           checked={filter.pending !== ''}
@@ -97,12 +131,12 @@ export function TransactionsPage() {
           mb={8}
         />
       </Group>
-      {(error ?? accountsError) && <Alert color="red">{error ?? accountsError}</Alert>}
+      {errorText && <Alert color="red">{errorText}</Alert>}
       {!list && !error && <Loader aria-label="Wird geladen" />}
       {list?.total === 0 && <Text>Keine Umsätze gefunden.</Text>}
       {list && list.total > 0 && (
         <>
-          <Table.ScrollContainer minWidth={720}>
+          <Table.ScrollContainer minWidth={900}>
             <Table>
               <Table.Thead>
                 <Table.Tr>
@@ -110,6 +144,7 @@ export function TransactionsPage() {
                   <Table.Th>Konto</Table.Th>
                   <Table.Th>Gegenüber</Table.Th>
                   <Table.Th>Verwendungszweck</Table.Th>
+                  <Table.Th>Kategorie</Table.Th>
                   <Table.Th ta="right">Betrag</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -132,6 +167,17 @@ export function TransactionsPage() {
                       )}
                     </Table.Td>
                     <Table.Td>{transaction.purpose}</Table.Td>
+                    <Table.Td>
+                      {transaction.transferAccountName === null && (
+                        <CategorySelect
+                          transactionId={transaction.id}
+                          categoryId={transaction.categoryId}
+                          options={options}
+                          onSaved={reload}
+                          onError={setError}
+                        />
+                      )}
+                    </Table.Td>
                     <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
                       {formatMoney(transaction.amount)}
                     </Table.Td>
@@ -155,3 +201,52 @@ export function TransactionsPage() {
     </Stack>
   )
 }
+
+/** Saves the choice immediately. Memoized, because typing in the search would otherwise render hundreds of them. */
+const CategorySelect = memo(function CategorySelect({
+  transactionId,
+  categoryId,
+  options,
+  onSaved,
+  onError,
+}: {
+  transactionId: number
+  categoryId: number | null
+  options: { value: string; label: string }[]
+  onSaved: () => void
+  onError: (message: string) => void
+}) {
+  const [saved, setSaved] = useState(categoryId)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setSaved(categoryId), [categoryId])
+
+  async function save(value: string | null) {
+    const chosen = value ? Number(value) : null
+    setBusy(true)
+    try {
+      await api(`/transactions/${transactionId}/category`, 'PUT', { categoryId: chosen })
+      setSaved(chosen)
+      onSaved()
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Select
+      aria-label="Kategorie"
+      size="xs"
+      miw={160}
+      placeholder="Ohne Kategorie"
+      nothingFoundMessage="Keine Kategorie gefunden"
+      data={options}
+      value={saved === null ? null : String(saved)}
+      onChange={save}
+      disabled={busy}
+      searchable
+      clearable
+    />
+  )
+})

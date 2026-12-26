@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace FinanceManager.Data;
@@ -10,6 +11,28 @@ public class Movement
 {
     public int Id { get; set; }
     public List<MovementSide> Sides { get; } = [];
+
+    /// <summary>Always null for a transfer. Set it together with <see cref="CategorizedBy"/>.</summary>
+    public int? CategoryId { get; set; }
+    public Category? Category { get; set; }
+
+    /// <summary>Null if and only if there is no category.</summary>
+    public Categorizer? CategorizedBy { get; set; }
+
+    /// <summary>Call it whenever a transaction becomes a transfer.</summary>
+    public void RemoveCategory()
+    {
+        CategoryId = null;
+        CategorizedBy = null;
+    }
+}
+
+/// <summary>Who assigned a category. The AI never replaces a user's categorization.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<Categorizer>))]
+public enum Categorizer
+{
+    User,
+    Ai,
 }
 
 [PrimaryKey(nameof(MovementId), nameof(AccountId))]

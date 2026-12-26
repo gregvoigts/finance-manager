@@ -54,6 +54,8 @@ public static class AuthEndpoints
         var user = new User { Name = name, PasswordHash = Passwords.Hash(password) };
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
+        db.Categories.AddRange(Category.StarterNames.Select(starter => new Category { UserId = user.Id, Name = starter }));
+        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         await context.StartSessionAsync(user);

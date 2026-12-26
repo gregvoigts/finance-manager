@@ -113,8 +113,8 @@ public static class AccountEndpoints
     }
 
     /// <summary>
-    /// Saves a new account and turns the existing transactions with its IBAN into transfers. Returns a problem if the
-    /// user already has an account with the same IBAN. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>.
+    /// Saves a new account and turns the existing transactions with its IBAN into transfers, which have no category.
+    /// Returns a problem if the user already has an account with the same IBAN. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>.
     /// </summary>
     public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
     {
@@ -138,6 +138,7 @@ public static class AccountEndpoints
         foreach (var side in known)
         {
             side.Movement.Sides.Add(MovementSide.CreateUnknown(account, side));
+            side.Movement.RemoveCategory();
         }
 
         await db.SaveChangesAsync(cancellationToken);
