@@ -1,8 +1,9 @@
-import { Alert, Anchor, Button, FileInput, List, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Anchor, Box, Button, FileInput, List, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { formatDate, formatIban, formatMoney } from './accounts'
+import { formatDate, formatIban, formatMoney, type BalanceGap } from './accounts'
 import { api } from './api'
+import { BalanceGapWarning } from './BalanceGapWarning'
 
 interface Summary {
   accountName: string
@@ -12,6 +13,7 @@ interface Summary {
   skippedPending: number
   transfers: number
   droppedPending: { bookingDate: string; counterparty: string; purpose: string; amount: number }[]
+  balanceGaps: BalanceGap[]
 }
 
 // The backend checks the same limit, but may close the connection before a much larger upload can read its answer.
@@ -125,6 +127,11 @@ export function ImportPage() {
             Umsätze ansehen
           </Anchor>
         </Alert>
+      )}
+      {summary && (
+        <Box maw={480}>
+          <BalanceGapWarning accountName={summary.accountName} gaps={summary.balanceGaps} />
+        </Box>
       )}
     </Stack>
   )

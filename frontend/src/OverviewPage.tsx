@@ -1,6 +1,7 @@
 import { Alert, Anchor, Loader, Stack, Table, Text, Title } from '@mantine/core'
 import { Link } from 'react-router'
 import { formatDate, formatMoney, useOverview } from './accounts'
+import { BalanceGapWarning } from './BalanceGapWarning'
 
 export function OverviewPage() {
   const { overview, error } = useOverview()
@@ -18,6 +19,9 @@ export function OverviewPage() {
           </Anchor>
         </Text>
       )}
+      {overview?.accounts.map((account) => (
+        <BalanceGapWarning key={account.id} accountName={account.name} gaps={account.balanceGaps} />
+      ))}
       {overview && overview.accounts.length > 0 && (
         <Table.ScrollContainer minWidth={480}>
           <Table>

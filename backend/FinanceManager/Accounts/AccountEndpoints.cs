@@ -27,7 +27,7 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Returns the booked balances at the end of the given date. Without one, they include every booked movement.
-    /// The projected balances add all pending movements, whatever their date.
+    /// The projected balances add all pending movements, whatever their date. The gaps do not depend on the given date.
     /// </summary>
     private static async Task<object> GetOverviewAsync(
         ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken, DateOnly? date = null)
@@ -57,6 +57,7 @@ public static class AccountEndpoints
                 LastBooking = x.Account.MovementSides.Where(side => !side.Pending).Max(side => (DateOnly?)side.BookingDate),
             })
             .ToListAsync(cancellationToken);
+        var gaps = await BalanceGap.FindAsync(db.Accounts.Where(account => account.UserId == userId), cancellationToken);
         var balances = accounts.Select(account =>
         {
             var balance = account.Newest.Amount + account.Later - account.Undone;
@@ -70,6 +71,7 @@ public static class AccountEndpoints
                 BalanceDate = date ?? (account.LastBooking > account.Newest.Date ? account.LastBooking : account.Newest.Date),
                 ReportedBalance = account.Newest.Amount,
                 ReportedDate = account.Newest.Date,
+                BalanceGaps = gaps[account.Id],
             };
         }).ToList();
         return new

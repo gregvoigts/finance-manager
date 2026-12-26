@@ -170,6 +170,7 @@ public static class ImportEndpoints
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        var gaps = await BalanceGap.FindAsync(db.Accounts.Where(a => a.Id == account.Id), cancellationToken);
         return new
         {
             AccountName = account.Name,
@@ -180,6 +181,7 @@ public static class ImportEndpoints
             // Rows that were not known before and complete or create a transfer.
             Transfers = transfers,
             DroppedPending = dropped.Select(side => new { side.BookingDate, side.Counterparty, side.Purpose, side.Amount }),
+            BalanceGaps = gaps[account.Id],
         };
     }
 
