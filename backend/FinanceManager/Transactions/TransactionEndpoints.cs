@@ -9,10 +9,13 @@ public static class TransactionEndpoints
 {
     private record Assignment(int? CategoryId);
 
+    private record Selection(int[]? Ids);
+
     public static void MapTransactions(this IEndpointRouteBuilder api)
     {
         api.MapGet("/transactions", ListAsync);
         api.MapPut("/transactions/{id:int}/category", CategorizeAsync);
+        api.MapPost("/transactions/merge", MergeAsync);
     }
 
     /// <summary>
@@ -75,6 +78,7 @@ public static class TransactionEndpoints
                         .Where(other => other.AccountId != side.AccountId)
                         .Select(other => other.Account.Name)
                         .FirstOrDefault(),
+                    HalfKnown = side.Movement.Sides.Count > 1 && side.Movement.Sides.Any(either => either.Original == null),
                     side.BookingDate,
                     side.ValueDate,
                     side.Counterparty,
@@ -127,5 +131,86 @@ public static class TransactionEndpoints
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Merges two transactions or two half-known transfers into one transfer. Each side keeps the values of its own
+    /// statement, so that later imports recognize its row.
+    /// </summary>
+    private static async Task<IResult> MergeAsync(
+        Selection input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        if (input.Ids is not [var firstId, var secondId] || firstId == secondId)
+        {
+            return Results.Problem("Bitte wähle genau zwei Einträge aus.", statusCode: 400);
+        }
+
+        var userId = user.GetId();
+        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        var movements = await db.Movements
+            .Include(m => m.Sides)
+            .Where(m => (m.Id == firstId || m.Id == secondId) && m.Sides.Any(side => side.Account.UserId == userId))
+            .ToListAsync(cancellationToken);
+        if (movements is not [var kept, var merged])
+        {
+            return Results.Problem("Mindestens einen der beiden Einträge gibt es nicht mehr.", statusCode: 404);
+        }
+
+        if (FindObstacle(kept, merged) is { } obstacle)
+        {
+            return Results.Problem(obstacle, statusCode: 409);
+        }
+
+        var moved = merged.Sides.Single(side => side.Original is not null);
+        kept.RemoveCategory();
+        await db.SaveChangesAsync(cancellationToken);
+        // The known side replaces the unknown one of a half-known transfer.
+        await db.MovementSides
+            .Where(side => side.MovementId == kept.Id && side.AccountId == moved.AccountId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.MovementSides
+            .Where(side => side.MovementId == merged.Id && side.AccountId == moved.AccountId)
+            .ExecuteUpdateAsync(side => side.SetProperty(s => s.MovementId, kept.Id), cancellationToken);
+        await db.Movements.Where(m => m.Id == merged.Id).ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>Returns why the two cannot be merged into one transfer, or null if they can.</summary>
+    private static string? FindObstacle(Movement first, Movement second)
+    {
+        if (first.Sides.Count != second.Sides.Count)
+        {
+            return "Ein Umsatz und eine Umbuchung können nicht zusammengeführt werden.";
+        }
+
+        var side = first.Sides[0];
+        if (first.Sides.Count == 1)
+        {
+            var other = second.Sides[0];
+            return side.AccountId == other.AccountId ? "Beide sind Umsätze desselben Kontos."
+                : Math.Abs(side.Amount) != Math.Abs(other.Amount) ? "Die Beträge sind nicht gleich."
+                : side.Amount != -other.Amount ? "Beide Umsätze haben dieselbe Richtung."
+                // Left over from a deleted account: as the unknown side it would lose its date or be dropped with the other.
+                : side.Original is null || other.Original is null
+                    ? "Mindestens einer der Umsätze stand noch in keiner Umsatzliste seines Kontos. Importiere sie zuerst."
+                : null;
+        }
+
+        var same = second.Sides.Find(s => s.AccountId == side.AccountId);
+        if (same is null || !second.Sides.Exists(s => s.AccountId == first.Sides[1].AccountId))
+        {
+            return "Die Umbuchungen verbinden nicht dieselben Konten.";
+        }
+
+        var known = first.Sides.Find(s => s.Original is not null);
+        var otherKnown = second.Sides.Find(s => s.Original is not null);
+        return Math.Abs(side.Amount) != Math.Abs(same.Amount) ? "Die Beträge sind nicht gleich."
+            : side.Amount != same.Amount ? "Die Umbuchungen haben nicht dieselbe Richtung."
+            : first.Sides.TrueForAll(s => s.Original is not null) || second.Sides.TrueForAll(s => s.Original is not null)
+                ? "Mindestens eine der Umbuchungen ist schon vollständig."
+            : known is null || otherKnown is null || known.AccountId == otherKnown.AccountId
+                ? "Die Umbuchungen ergänzen sich nicht: Jede muss die Seite kennen, die der anderen fehlt."
+            : null;
     }
 }

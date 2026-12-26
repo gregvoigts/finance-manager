@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Checkbox, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Badge, Button, Checkbox, Group, Loader, Paper, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { formatDate, formatMoney, useOverview } from './accounts'
@@ -10,6 +10,8 @@ interface Transaction {
   accountName: string
   /** The other account of a transfer, null for a transaction. */
   transferAccountName: string | null
+  /** A transfer that only one of its accounts' statements has shown so far. */
+  halfKnown: boolean
   bookingDate: string
   counterparty: string
   purpose: string
@@ -46,6 +48,10 @@ export function TransactionsPage() {
   const [limit, setLimit] = useState(pageSize)
   const [list, setList] = useState<TransactionList>()
   const [error, setError] = useState<string>()
+  // Kept when the filter changes, because the two entries may not match the same search.
+  const [selected, setSelected] = useState<Transaction[]>([])
+  const [mergeError, setMergeError] = useState<string>()
+  const [merging, setMerging] = useState(false)
 
   const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value))
   query.set('limit', String(limit))
@@ -74,6 +80,24 @@ export function TransactionsPage() {
   function changeFilter(change: Partial<typeof filter>) {
     setFilter((current) => ({ ...current, ...change }))
     setLimit(pageSize)
+  }
+
+  function select(entries: Transaction[]) {
+    setSelected(entries)
+    setMergeError(undefined)
+  }
+
+  async function merge() {
+    setMerging(true)
+    try {
+      await api('/transactions/merge', 'POST', { ids: selected.map((entry) => entry.id) })
+      select([])
+      reload()
+    } catch (e) {
+      setMergeError((e as Error).message)
+    } finally {
+      setMerging(false)
+    }
   }
 
   const errorText = error ?? accountsError ?? categoriesError
@@ -140,6 +164,7 @@ export function TransactionsPage() {
             <Table>
               <Table.Thead>
                 <Table.Tr>
+                  <Table.Th aria-label="Auswahl" />
                   <Table.Th>Buchungsdatum</Table.Th>
                   <Table.Th>Konto</Table.Th>
                   <Table.Th>Gegenüber</Table.Th>
@@ -151,13 +176,29 @@ export function TransactionsPage() {
               <Table.Tbody>
                 {list.transactions.map((transaction) => (
                   <Table.Tr key={transaction.id}>
+                    <Table.Td>
+                      <Checkbox
+                        aria-label={`Auswählen: ${describe(transaction)}`}
+                        checked={selected.some((entry) => entry.id === transaction.id)}
+                        disabled={
+                          merging || (selected.length === 2 && !selected.some((entry) => entry.id === transaction.id))
+                        }
+                        onChange={(event) =>
+                          select(
+                            event.currentTarget.checked
+                              ? [...selected, transaction]
+                              : selected.filter((entry) => entry.id !== transaction.id),
+                          )
+                        }
+                      />
+                    </Table.Td>
                     <Table.Td>{formatDate(transaction.bookingDate)}</Table.Td>
                     <Table.Td>{transaction.accountName}</Table.Td>
                     <Table.Td>
                       {transaction.transferAccountName ?? transaction.counterparty}
                       {transaction.transferAccountName !== null && (
                         <Badge color="blue" variant="light" size="sm" ml="xs">
-                          Umbuchung
+                          {transaction.halfKnown ? 'unvollständige Umbuchung' : 'Umbuchung'}
                         </Badge>
                       )}
                       {transaction.pending && (
@@ -198,9 +239,38 @@ export function TransactionsPage() {
           </Group>
         </>
       )}
+      {selected.length > 0 && (
+        <Paper withBorder shadow="md" p="sm" pos="sticky" bottom={0} style={{ zIndex: 1 }}>
+          <Stack gap="xs">
+            {mergeError && <Alert color="red">{mergeError}</Alert>}
+            {selected.map((entry) => (
+              <Text key={entry.id} size="sm">
+                {describe(entry)}
+              </Text>
+            ))}
+            <Group>
+              <Button size="xs" onClick={merge} loading={merging} disabled={selected.length !== 2}>
+                Zu einer Umbuchung zusammenführen
+              </Button>
+              <Button size="xs" variant="default" onClick={() => select([])} disabled={merging}>
+                Auswahl aufheben
+              </Button>
+              {selected.length === 1 && <Text size="sm">Wähle noch einen zweiten Eintrag aus.</Text>}
+            </Group>
+          </Stack>
+        </Paper>
+      )}
     </Stack>
   )
 }
+
+const describe = (entry: Transaction) =>
+  [
+    formatDate(entry.bookingDate),
+    `${entry.accountName} – ${entry.transferAccountName ?? entry.counterparty}`,
+    entry.purpose,
+    formatMoney(entry.amount),
+  ].join(' · ')
 
 /** Saves the choice immediately. Memoized, because typing in the search would otherwise render hundreds of them. */
 const CategorySelect = memo(function CategorySelect({

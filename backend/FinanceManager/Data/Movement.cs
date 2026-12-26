@@ -72,13 +72,22 @@ public class MovementSide
     /// <summary>Creates the unknown side of a transfer whose other side is known.</summary>
     public static MovementSide CreateUnknown(Account account, MovementSide known)
     {
-        var side = new MovementSide { Account = account, Counterparty = "", CounterpartyIban = "", Purpose = "" };
+        var side = new MovementSide
+        {
+            Account = account,
+            Counterparty = "",
+            // This account's statement will name the same IBAN, so that its row finds this side.
+            CounterpartyIban = known.Account.Iban ?? "",
+            Purpose = "",
+        };
         side.Mirror(known);
         return side;
     }
 
     /// <summary>
     /// Makes this the unknown side, which uses the dates and status of the known one. Needs the known side's account.
+    /// Keeps the counterparty IBAN: the statements may name another one than the known account's if the user merged the
+    /// transfer, and a row that reappears must find this side.
     /// </summary>
     public void Mirror(MovementSide known)
     {
@@ -87,8 +96,6 @@ public class MovementSide
         Pending = known.Pending;
         Amount = -known.Amount;
         Counterparty = known.Account.Name;
-        // This account's statement will name the same IBAN, so that its row finds this side.
-        CounterpartyIban = known.Account.Iban ?? "";
         Purpose = known.Purpose;
         Original = null;
     }
