@@ -3,7 +3,6 @@ using FinanceManager.Ai;
 using FinanceManager.Auth;
 using FinanceManager.Categories;
 using FinanceManager.Data;
-using FinanceManager.Health;
 using FinanceManager.Import;
 using FinanceManager.Reports;
 using FinanceManager.Transactions;
@@ -35,7 +34,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 var api = app.MapGroup("/api");
-api.MapHealth();
 api.MapAuth();
 api.MapAiSettings();
 api.MapAiCategorization();
