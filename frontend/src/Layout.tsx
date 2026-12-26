@@ -7,6 +7,7 @@ import { AiSettingsPage } from './AiSettingsPage'
 import { api } from './api'
 import { CategoriesPage } from './CategoriesPage'
 import { ImportPage } from './ImportPage'
+import { MonthlyReportPage } from './MonthlyReportPage'
 import { OverviewPage } from './OverviewPage'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -14,6 +15,7 @@ import { TransactionsPage } from './TransactionsPage'
 const pages: { path: string; label: string; element: ReactNode }[] = [
   { path: '/', label: 'Übersicht', element: <OverviewPage /> },
   { path: '/umsaetze', label: 'Umsätze', element: <TransactionsPage /> },
+  { path: '/monatsbericht', label: 'Monatsbericht', element: <MonthlyReportPage /> },
   { path: '/import', label: 'Import', element: <ImportPage /> },
   { path: '/konten', label: 'Konten', element: <AccountsPage /> },
   { path: '/kategorien', label: 'Kategorien', element: <CategoriesPage /> },
