@@ -1,6 +1,6 @@
 # 03: Accounts and reported balances
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 
 Spec: [spec.md](../spec.md), sections: Accounts, Balances, Views (overview)
@@ -11,8 +11,8 @@ The user creates and renames accounts by hand and sees their balances on the ove
 
 ## Acceptance criteria
 
-- [ ] An account needs a name, a reported balance and its date; the IBAN is optional
-- [ ] A duplicate IBAN is refused, ignoring spaces and case
-- [ ] Further reported balances can be added; the newest is authoritative
-- [ ] The overview shows each account and the total
-- [ ] A test shows that one user cannot read or change another user's accounts
+- [x] An account needs a name, a reported balance and its date; the IBAN is optional
+- [x] A duplicate IBAN is refused, ignoring spaces and case
+- [x] Further reported balances can be added; the newest is authoritative
+- [x] The overview shows each account and the total
+- [x] A test shows that one user cannot read or change another user's accounts
