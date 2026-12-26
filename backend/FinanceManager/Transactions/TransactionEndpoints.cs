@@ -179,12 +179,15 @@ public static class TransactionEndpoints
         await db.SaveChangesAsync(cancellationToken);
         // The known side replaces the unknown one of a half-known transfer.
         await db.MovementSides
-            .Where(side => side.MovementId == kept.Id && side.AccountId == moved.AccountId)
+            .Where(side => side.MovementId == kept.Id && side.AccountId == moved.AccountId && side.Account.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
         await db.MovementSides
-            .Where(side => side.MovementId == merged.Id && side.AccountId == moved.AccountId)
+            .Where(side => side.MovementId == merged.Id && side.AccountId == moved.AccountId && side.Account.UserId == userId)
             .ExecuteUpdateAsync(side => side.SetProperty(s => s.MovementId, kept.Id), cancellationToken);
-        await db.Movements.Where(m => m.Id == merged.Id).ExecuteDeleteAsync(cancellationToken);
+        // A merged transaction has no side left, so this must not ask for one of the user's.
+        await db.Movements
+            .Where(m => m.Id == merged.Id && m.Sides.All(side => side.Account.UserId == userId))
+            .ExecuteDeleteAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Results.NoContent();
     }

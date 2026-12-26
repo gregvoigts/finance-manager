@@ -8,7 +8,6 @@ namespace FinanceManager.Accounts;
 
 public static class AccountEndpoints
 {
-    private const int MaxNameLength = 100;
     private const decimal MaxBalance = 999_999_999_999.99m;
 
     private record NewAccount(string? Name, string? Iban, decimal? Balance, DateOnly? BalanceDate);
@@ -56,7 +55,7 @@ public static class AccountEndpoints
                     .Where(side => !side.Pending && side.BookingDate <= x.Newest.Date && side.BookingDate > date)
                     .Sum(side => side.Amount),
                 Pending = x.Account.MovementSides.Where(side => side.Pending).Sum(side => side.Amount),
-                LastBooking = x.Account.MovementSides.Where(side => !side.Pending).Max(side => (DateOnly?)side.BookingDate),
+                LastBookingDate = x.Account.MovementSides.Where(side => !side.Pending).Max(side => (DateOnly?)side.BookingDate),
             })
             .ToListAsync(cancellationToken);
         var gaps = await BalanceGap.FindAsync(db.Accounts.Where(account => account.UserId == userId), cancellationToken);
@@ -70,7 +69,7 @@ public static class AccountEndpoints
                 account.Iban,
                 Balance = balance,
                 ProjectedBalance = balance + account.Pending,
-                BalanceDate = date ?? (account.LastBooking > account.Newest.Date ? account.LastBooking : account.Newest.Date),
+                BalanceDate = date ?? (account.LastBookingDate > account.Newest.Date ? account.LastBookingDate : account.Newest.Date),
                 ReportedBalance = account.Newest.Amount,
                 ReportedDate = account.Newest.Date,
                 BalanceGaps = gaps[account.Id],
@@ -88,7 +87,7 @@ public static class AccountEndpoints
         NewAccount input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
         var name = input.Name?.Trim() ?? "";
-        if ((CheckName(name) ?? CheckBalance(input.Balance, input.BalanceDate)) is { } problem)
+        if ((Names.Check(name) ?? CheckBalance(input.Balance, input.BalanceDate)) is { } problem)
         {
             return problem;
         }
@@ -153,7 +152,7 @@ public static class AccountEndpoints
         int id, AccountName input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
         var name = input.Name?.Trim() ?? "";
-        if (CheckName(name) is { } problem)
+        if (Names.Check(name) is { } problem)
         {
             return problem;
         }
@@ -240,10 +239,6 @@ public static class AccountEndpoints
     }
 
     private static IResult AccountNotFound() => Results.Problem("Dieses Konto gibt es nicht.", statusCode: 404);
-
-    public static IResult? CheckName(string name) => name.Length is 0 or > MaxNameLength
-        ? Results.Problem($"Der Name muss 1 bis {MaxNameLength} Zeichen lang sein.", statusCode: 400)
-        : null;
 
     private static IResult? CheckBalance(decimal? balance, DateOnly? date)
     {

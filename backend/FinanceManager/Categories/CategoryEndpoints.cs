@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using FinanceManager.Accounts;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
@@ -30,7 +29,8 @@ public static class CategoryEndpoints
                 category.Name,
                 category.ParentId,
                 // Without those of its subcategories.
-                TransactionCount = db.Movements.Count(movement => movement.CategoryId == category.Id),
+                TransactionCount = db.Movements.Count(movement =>
+                    movement.CategoryId == category.Id && movement.Sides.Any(side => side.Account.UserId == userId)),
             })
             .ToListAsync(cancellationToken);
     }
@@ -86,7 +86,7 @@ public static class CategoryEndpoints
         }
 
         await db.Movements
-            .Where(movement => movement.CategoryId == id)
+            .Where(movement => movement.CategoryId == id && movement.Sides.Any(side => side.Account.UserId == userId))
             .ExecuteUpdateAsync(
                 movement => movement
                     .SetProperty(m => m.CategoryId, (int?)null)
@@ -94,7 +94,7 @@ public static class CategoryEndpoints
                     .SetProperty(m => m.Confidence, (int?)null),
                 cancellationToken);
         await db.Categories
-            .Where(c => c.ParentId == id)
+            .Where(c => c.ParentId == id && c.UserId == userId)
             .ExecuteUpdateAsync(c => c.SetProperty(sub => sub.ParentId, (int?)null), cancellationToken);
         await category.ExecuteDeleteAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -109,7 +109,7 @@ public static class CategoryEndpoints
         Category category, CategoryInput input, AppDbContext db, CancellationToken cancellationToken)
     {
         var name = input.Name?.Trim() ?? "";
-        if (AccountEndpoints.CheckName(name) is { } problem)
+        if (Names.Check(name) is { } problem)
         {
             return problem;
         }
@@ -123,7 +123,7 @@ public static class CategoryEndpoints
                 return Results.Problem("Die übergeordnete Kategorie muss eine andere der obersten Ebene sein.", statusCode: 400);
             }
 
-            if (await db.Categories.AnyAsync(c => c.ParentId == category.Id, cancellationToken))
+            if (await db.Categories.AnyAsync(c => c.ParentId == category.Id && c.UserId == category.UserId, cancellationToken))
             {
                 return Results.Problem(
                     "Eine Kategorie mit Unterkategorien kann keiner anderen untergeordnet werden.", statusCode: 400);

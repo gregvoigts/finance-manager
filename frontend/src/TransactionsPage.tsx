@@ -259,7 +259,7 @@ export function TransactionsPage() {
           </Table.ScrollContainer>
           <Group>
             <Text size="sm" role="status">
-              {list.transactions.length} von {list.total} Umsätzen
+              {list.transactions.length} von {list.total} Einträgen
             </Text>
             {list.transactions.length < list.total && (
               <Button variant="default" size="xs" onClick={() => setLimit(limit + pageSize)}>

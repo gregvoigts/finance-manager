@@ -7,8 +7,6 @@ namespace FinanceManager.Auth;
 
 public static class AuthEndpoints
 {
-    private const int MaxNameLength = 100;
-
     private record Credentials(string? Name, string? Password);
 
     public static void MapAuth(this IEndpointRouteBuilder api)
@@ -33,9 +31,9 @@ public static class AuthEndpoints
         Credentials credentials, AppDbContext db, HttpContext context, CancellationToken cancellationToken)
     {
         var name = credentials.Name?.Trim() ?? "";
-        if (name.Length is 0 or > MaxNameLength)
+        if (Names.Check(name) is { } problem)
         {
-            return Results.Problem($"Der Name muss 1 bis {MaxNameLength} Zeichen lang sein.", statusCode: 400);
+            return problem;
         }
 
         if (credentials.Password is not { Length: >= Passwords.MinLength } password)
