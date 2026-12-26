@@ -5,6 +5,7 @@ using FinanceManager.Categories;
 using FinanceManager.Data;
 using FinanceManager.Health;
 using FinanceManager.Import;
+using FinanceManager.Reports;
 using FinanceManager.Transactions;
 using Microsoft.EntityFrameworkCore;
 
@@ -41,6 +42,7 @@ api.MapAccounts();
 api.MapCategories();
 api.MapImport();
 api.MapTransactions();
+api.MapMonthlyReport();
 api.MapFallback("{**path}", () => Results.NotFound());
 
 app.MapFallbackToFile("index.html").AllowAnonymous();
