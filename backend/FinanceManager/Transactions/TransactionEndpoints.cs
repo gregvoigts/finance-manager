@@ -21,6 +21,7 @@ public static class TransactionEndpoints
         int? accountId = null,
         DateOnly? from = null,
         DateOnly? to = null,
+        bool pending = false,
         int limit = 200)
     {
         var userId = user.GetId();
@@ -28,7 +29,8 @@ public static class TransactionEndpoints
             side.Account.UserId == userId
             && (accountId == null || side.AccountId == accountId)
             && (from == null || side.BookingDate >= from)
-            && (to == null || side.BookingDate <= to));
+            && (to == null || side.BookingDate <= to)
+            && (!pending || side.Pending));
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim().ToLowerInvariant();
@@ -54,6 +56,7 @@ public static class TransactionEndpoints
                     side.CounterpartyIban,
                     side.Purpose,
                     side.Amount,
+                    side.Pending,
                 })
                 .ToListAsync(cancellationToken),
             Total = await sides.CountAsync(cancellationToken),

@@ -15,6 +15,12 @@ public partial class Account
         set => field = value is null ? null : NormalizeIban(value);
     }
 
+    /// <summary>
+    /// The balance date of the newest imported statement. Reported balances do not tell it, because they can also be
+    /// entered by hand.
+    /// </summary>
+    public DateOnly? NewestStatementDate { get; set; }
+
     public List<ReportedBalance> ReportedBalances { get; } = [];
     public List<MovementSide> MovementSides { get; } = [];
 

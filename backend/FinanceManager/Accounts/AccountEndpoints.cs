@@ -27,6 +27,7 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Returns the booked balances at the end of the given date. Without one, they include every booked movement.
+    /// The projected balances add all pending movements, whatever their date.
     /// </summary>
     private static async Task<object> GetOverviewAsync(
         ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken, DateOnly? date = null)
@@ -47,25 +48,36 @@ public static class AccountEndpoints
                 x.Account.Iban,
                 x.Newest,
                 Later = x.Account.MovementSides
-                    .Where(side => side.BookingDate > x.Newest.Date && (date == null || side.BookingDate <= date))
+                    .Where(side => !side.Pending && side.BookingDate > x.Newest.Date && (date == null || side.BookingDate <= date))
                     .Sum(side => side.Amount),
                 Undone = x.Account.MovementSides
-                    .Where(side => side.BookingDate <= x.Newest.Date && side.BookingDate > date)
+                    .Where(side => !side.Pending && side.BookingDate <= x.Newest.Date && side.BookingDate > date)
                     .Sum(side => side.Amount),
-                LastBooking = x.Account.MovementSides.Max(side => (DateOnly?)side.BookingDate),
+                Pending = x.Account.MovementSides.Where(side => side.Pending).Sum(side => side.Amount),
+                LastBooking = x.Account.MovementSides.Where(side => !side.Pending).Max(side => (DateOnly?)side.BookingDate),
             })
             .ToListAsync(cancellationToken);
-        var balances = accounts.Select(account => new
+        var balances = accounts.Select(account =>
         {
-            account.Id,
-            account.Name,
-            account.Iban,
-            Balance = account.Newest.Amount + account.Later - account.Undone,
-            BalanceDate = date ?? (account.LastBooking > account.Newest.Date ? account.LastBooking : account.Newest.Date),
-            ReportedBalance = account.Newest.Amount,
-            ReportedDate = account.Newest.Date,
+            var balance = account.Newest.Amount + account.Later - account.Undone;
+            return new
+            {
+                account.Id,
+                account.Name,
+                account.Iban,
+                Balance = balance,
+                ProjectedBalance = balance + account.Pending,
+                BalanceDate = date ?? (account.LastBooking > account.Newest.Date ? account.LastBooking : account.Newest.Date),
+                ReportedBalance = account.Newest.Amount,
+                ReportedDate = account.Newest.Date,
+            };
         }).ToList();
-        return new { Accounts = balances, Total = balances.Sum(account => account.Balance) };
+        return new
+        {
+            Accounts = balances,
+            Total = balances.Sum(account => account.Balance),
+            ProjectedTotal = balances.Sum(account => account.ProjectedBalance),
+        };
     }
 
     private static async Task<IResult> CreateAsync(

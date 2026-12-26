@@ -1,13 +1,16 @@
-import { Alert, Anchor, Button, FileInput, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Anchor, Button, FileInput, List, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { formatIban } from './accounts'
+import { formatDate, formatIban, formatMoney } from './accounts'
 import { api } from './api'
 
 interface Summary {
   accountName: string
   new: number
   alreadyKnown: number
+  newlyBooked: number
+  skippedPending: number
+  droppedPending: { bookingDate: string; counterparty: string; purpose: string; amount: number }[]
 }
 
 // The backend checks the same limit, but may close the connection before a much larger upload can read its answer.
@@ -103,6 +106,19 @@ export function ImportPage() {
         <Alert color="green" title={`Import für ${summary.accountName} abgeschlossen`} role="status" maw={480}>
           <Text size="sm">Neue Umsätze: {summary.new}</Text>
           <Text size="sm">Bereits bekannt: {summary.alreadyKnown}</Text>
+          <Text size="sm">Neu gebucht: {summary.newlyBooked}</Text>
+          <Text size="sm">Übersprungene Vormerkungen: {summary.skippedPending}</Text>
+          <Text size="sm">Entfallene Vormerkungen: {summary.droppedPending.length}</Text>
+          {summary.droppedPending.length > 0 && (
+            <List size="sm">
+              {summary.droppedPending.map((movement, index) => (
+                <List.Item key={index}>
+                  {formatDate(movement.bookingDate)}, {movement.counterparty}, {movement.purpose}:{' '}
+                  {formatMoney(movement.amount)}
+                </List.Item>
+              ))}
+            </List>
+          )}
           <Anchor component={Link} to="/umsaetze" size="sm">
             Umsätze ansehen
           </Anchor>

@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Badge, Button, Checkbox, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useEffect, useState } from 'react'
 import { formatDate, formatMoney, useOverview } from './accounts'
@@ -11,6 +11,7 @@ interface Transaction {
   counterparty: string
   purpose: string
   amount: number
+  pending: boolean
 }
 
 interface TransactionList {
@@ -22,7 +23,7 @@ const pageSize = 200
 
 export function TransactionsPage() {
   const { overview, error: accountsError } = useOverview()
-  const [filter, setFilter] = useState({ search: '', accountId: '', from: '', to: '' })
+  const [filter, setFilter] = useState({ search: '', accountId: '', from: '', to: '', pending: '' })
   const [limit, setLimit] = useState(pageSize)
   const [list, setList] = useState<TransactionList>()
   const [error, setError] = useState<string>()
@@ -87,6 +88,12 @@ export function TransactionsPage() {
           value={filter.to}
           onChange={(event) => changeFilter({ to: event.currentTarget.value })}
         />
+        <Checkbox
+          label="Nur vorgemerkte"
+          checked={filter.pending !== ''}
+          onChange={(event) => changeFilter({ pending: event.currentTarget.checked ? 'true' : '' })}
+          mb={8}
+        />
       </Group>
       {(error ?? accountsError) && <Alert color="red">{error ?? accountsError}</Alert>}
       {!list && !error && <Loader aria-label="Wird geladen" />}
@@ -109,7 +116,14 @@ export function TransactionsPage() {
                   <Table.Tr key={transaction.id}>
                     <Table.Td>{formatDate(transaction.bookingDate)}</Table.Td>
                     <Table.Td>{transaction.accountName}</Table.Td>
-                    <Table.Td>{transaction.counterparty}</Table.Td>
+                    <Table.Td>
+                      {transaction.counterparty}
+                      {transaction.pending && (
+                        <Badge color="yellow" variant="light" size="sm" ml="xs">
+                          vorgemerkt
+                        </Badge>
+                      )}
+                    </Table.Td>
                     <Table.Td>{transaction.purpose}</Table.Td>
                     <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
                       {formatMoney(transaction.amount)}

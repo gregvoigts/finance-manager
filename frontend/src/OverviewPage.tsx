@@ -19,13 +19,14 @@ export function OverviewPage() {
         </Text>
       )}
       {overview && overview.accounts.length > 0 && (
-        <Table.ScrollContainer minWidth={320}>
+        <Table.ScrollContainer minWidth={480}>
           <Table>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Konto</Table.Th>
                 <Table.Th>Stand vom</Table.Th>
                 <Table.Th ta="right">Kontostand</Table.Th>
+                <Table.Th ta="right">Kontostand inkl. Vormerkungen</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -34,6 +35,7 @@ export function OverviewPage() {
                   <Table.Td>{account.name}</Table.Td>
                   <Table.Td>{formatDate(account.balanceDate)}</Table.Td>
                   <Table.Td ta="right">{formatMoney(account.balance)}</Table.Td>
+                  <Table.Td ta="right">{formatMoney(account.projectedBalance)}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
@@ -41,6 +43,7 @@ export function OverviewPage() {
               <Table.Tr>
                 <Table.Th colSpan={2}>Gesamt</Table.Th>
                 <Table.Th ta="right">{formatMoney(overview.total)}</Table.Th>
+                <Table.Th ta="right">{formatMoney(overview.projectedTotal)}</Table.Th>
               </Table.Tr>
             </Table.Tfoot>
           </Table>

@@ -41,10 +41,6 @@ public static class ImportEndpoints
         try
         {
             statement = StatementParser.Parse(content.ToArray());
-            if (statement.Rows.Find(row => row.Pending) is { } pending)
-            {
-                throw new InvalidStatementException(pending.Line, "Vorgemerkte Umsätze können noch nicht importiert werden.");
-            }
         }
         catch (InvalidStatementException e)
         {
@@ -76,31 +72,51 @@ public static class ImportEndpoints
 
         await AccountEndpoints.SaveBalanceAsync(
             db, userId, account.Id, statement.BalanceDate, statement.Balance, cancellationToken);
-        var newRows = await SaveRowsAsync(db, account, statement.Rows, cancellationToken);
+        var summary = await SaveRowsAsync(db, account, statement, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-
-        return Results.Ok(new
-        {
-            AccountName = account.Name,
-            New = newRows,
-            AlreadyKnown = statement.Rows.Count - newRows,
-        });
+        return Results.Ok(summary);
     }
 
-    /// <summary>Adds the rows that are not known yet and returns their number.</summary>
-    private static async Task<int> SaveRowsAsync(
-        AppDbContext db, Account account, List<StatementRow> rows, CancellationToken cancellationToken)
+    /// <summary>Matches the rows with the known movements, adds the remaining ones and returns the summary.</summary>
+    private static async Task<object> SaveRowsAsync(
+        AppDbContext db, Account account, Statement statement, CancellationToken cancellationToken)
     {
-        // Equal rows have equal booking dates, so older and newer movements cannot match.
-        var first = rows.Select(row => row.BookingDate).DefaultIfEmpty().Min();
-        var last = rows.Select(row => row.BookingDate).DefaultIfEmpty().Max();
+        // Equal rows have equal booking dates, so other booked movements cannot match.
+        var first = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Min();
+        var last = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Max();
         var known = await db.MovementSides
-            .Where(side => side.AccountId == account.Id && side.BookingDate >= first && side.BookingDate <= last)
-            .Select(side => side.Original)
+            .Where(side => side.AccountId == account.Id
+                && (side.Pending || (side.BookingDate >= first && side.BookingDate <= last)))
+            .Include(side => side.Movement)
+            .OrderBy(side => side.MovementId)
             .ToListAsync(cancellationToken);
 
-        var newRows = StatementMatcher.ExceptKnown(rows, known);
-        db.Movements.AddRange(newRows.Select(row => new Movement
+        // The order of the steps matters: each takes only what the previous ones left over.
+        var matcher = new StatementMatcher(statement.Rows, known);
+        matcher.MatchKnown();
+        // An old statement could bring back movements that have since been booked or dropped.
+        var isOld = statement.BalanceDate < account.NewestStatementDate;
+        var skippedPending = isOld ? matcher.Rows.RemoveAll(row => row.Pending) : 0;
+        matcher.MatchPending();
+
+        List<MovementSide> dropped = isOld ? [] : matcher.Sides.FindAll(side =>
+            side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
+        db.Movements.RemoveRange(dropped.Select(side => side.Movement));
+        if (!isOld)
+        {
+            account.NewestStatementDate = statement.BalanceDate;
+        }
+
+        var newlyBooked = 0;
+        // A booked movement is final and never becomes pending again.
+        foreach (var (row, side) in matcher.Matches.Where(match => match.Side.Pending))
+        {
+            newlyBooked += row.Pending ? 0 : 1;
+            // Copies the row's values to the columns of the same name.
+            db.Entry(side).CurrentValues.SetValues(row);
+        }
+
+        db.Movements.AddRange(matcher.Rows.Select(row => new Movement
         {
             Sides =
             {
@@ -109,6 +125,7 @@ public static class ImportEndpoints
                     AccountId = account.Id,
                     BookingDate = row.BookingDate,
                     ValueDate = row.ValueDate,
+                    Pending = row.Pending,
                     Amount = row.Amount,
                     Counterparty = row.Counterparty,
                     CounterpartyIban = row.CounterpartyIban,
@@ -118,6 +135,14 @@ public static class ImportEndpoints
             },
         }));
         await db.SaveChangesAsync(cancellationToken);
-        return newRows.Count;
+        return new
+        {
+            AccountName = account.Name,
+            New = matcher.Rows.Count,
+            AlreadyKnown = matcher.Matches.Count - newlyBooked,
+            NewlyBooked = newlyBooked,
+            SkippedPending = skippedPending,
+            DroppedPending = dropped.Select(side => new { side.BookingDate, side.Counterparty, side.Purpose, side.Amount }),
+        };
     }
 }

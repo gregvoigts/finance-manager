@@ -25,6 +25,9 @@ public class MovementSide
     public DateOnly BookingDate { get; set; }
     public DateOnly ValueDate { get; set; }
 
+    /// <summary>Announced by the bank but not final. Booked balances leave such a movement out.</summary>
+    public bool Pending { get; set; }
+
     /// <summary>Negative when money leaves the account.</summary>
     [Precision(18, 2)]
     public decimal Amount { get; set; }

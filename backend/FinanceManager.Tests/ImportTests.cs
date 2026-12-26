@@ -111,7 +111,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     [Fact]
-    public async Task Invalid_or_pending_row_rejects_the_whole_file()
+    public async Task Invalid_row_rejects_the_whole_file()
     {
         var client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create("01.12.2026", "100"), "Giro");
@@ -119,7 +119,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
         Assert.StartsWith("Zeile 7: ", await RefusedAsync(Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "9"))));
         Assert.StartsWith("Zeile 7: ", await RefusedAsync(
-            Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "-9", status: "Vorgemerkt"))));
+            Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "-9", status: "Storniert"))));
 
         Assert.Equal(0, (await ListAsync(client)).Total);
         Assert.Equal(100, (await GetOverviewAsync(client)).Total);

@@ -37,6 +37,9 @@ namespace FinanceManager.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateOnly?>("NewestStatementDate")
+                        .HasColumnType("date");
+
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
 
@@ -111,6 +114,9 @@ namespace FinanceManager.Data.Migrations
                     b.PrimitiveCollection<string[]>("Original")
                         .IsRequired()
                         .HasColumnType("text[]");
+
+                    b.Property<bool>("Pending")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Purpose")
                         .IsRequired()

@@ -16,11 +16,15 @@ public static class TestStatement
         CreateFor(Iban, balanceDate, balance, rows);
 
     public static byte[] CreateFor(string iban, string balanceDate, string balance, params string[] rows) =>
+        CreateForPeriod($"01.09.2026 - {balanceDate}", iban, balanceDate, balance, rows);
+
+    public static byte[] CreateForPeriod(
+        string period, string iban, string balanceDate, string balance, params string[] rows) =>
         Encoding.UTF8.GetBytes(string.Join(
             "\n",
             [
                 $"\"Girokonto\";\"{iban}\"",
-                $"\"Zeitraum:\";\"01.09.2026 - {balanceDate}\"",
+                $"\"Zeitraum:\";\"{period}\"",
                 $"\"Kontostand vom {balanceDate}:\";\"{balance} €\"",
                 "\"\"",
                 Columns,

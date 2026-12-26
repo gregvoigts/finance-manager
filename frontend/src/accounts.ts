@@ -8,6 +8,8 @@ export interface Account {
   /** The booked balance on balanceDate, calculated from the newest reported one. */
   balance: number
   balanceDate: string
+  /** The booked balance plus all pending movements. */
+  projectedBalance: number
   reportedBalance: number
   reportedDate: string
 }
@@ -15,6 +17,7 @@ export interface Account {
 interface Overview {
   accounts: Account[]
   total: number
+  projectedTotal: number
 }
 
 export function useOverview() {
