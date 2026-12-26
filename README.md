@@ -59,7 +59,7 @@ To back up every night, add this line with `crontab -e`, at 03:30 in this exampl
 ```
 
 - Cron has no terminal, so `-T` is required.
-- Cron writes `%` as a special character, so it must be written as `\%`.
+- Cron treats `%` as a special character, so it must be written as `\%`.
 - Cron runs with a minimal `PATH`. If `docker` is not found, use its full path, for example `/usr/bin/docker`. The user must be allowed to run Docker.
 - Old backups are not deleted. Remove them yourself when you no longer need them.
 
@@ -77,7 +77,7 @@ docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres financemanager < ~
 docker compose up -d app
 ```
 
-Use the name of your backup file in the last command. `--wait` returns once the database accepts connections, which a new volume needs. `ON_ERROR_STOP=1` stops the restore at the first error. Stop if any command prints an error. The app must not start on a half-restored or empty database: start again at `dropdb`.
+Use the name of your backup file in the `psql` command. `--wait` returns once the database accepts connections, which a new volume needs. `ON_ERROR_STOP=1` stops the restore at the first error. Stop if any command prints an error. The app must not start on a half-restored or empty database: start again at `dropdb`.
 
 Open `http://<server>:8080` (or your `APP_PORT`) to check that your data is there.
 
