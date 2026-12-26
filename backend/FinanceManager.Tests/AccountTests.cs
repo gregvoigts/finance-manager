@@ -119,6 +119,27 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(before, (await GetOverviewAsync(owner)).Accounts.Single());
     }
 
+    [Fact]
+    public async Task Balance_reported_while_the_account_is_deleted_is_saved_or_refused()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        // Repeated, because the outcome depends on which request comes first.
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
+            var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
+
+            var reports = Enumerable.Range(1, 9).Select(day => PostBalanceAsync(client, id, 1, $"2026-12-0{day}")).ToArray();
+            var deletion = await client.DeleteAsync($"/api/accounts/{id}", _cancellationToken);
+
+            Assert.Equal(HttpStatusCode.NoContent, deletion.StatusCode);
+            Assert.All(
+                await Task.WhenAll(reports),
+                response => Assert.True(response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound, $"{response.StatusCode}"));
+            Assert.Empty((await GetOverviewAsync(client)).Accounts);
+        }
+    }
+
     private Task<HttpResponseMessage> RenameAsync(HttpClient client, int id, string name) =>
         client.PutAsJsonAsync($"/api/accounts/{id}", new { Name = name }, _cancellationToken);
 

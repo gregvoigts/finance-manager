@@ -210,19 +210,25 @@ public static class AccountEndpoints
             return problem;
         }
 
-        return await SaveBalanceAsync(db, user.GetId(), id, input.BalanceDate!.Value, input.Balance!.Value, cancellationToken)
-            ? Results.NoContent()
-            : AccountNotFound();
+        var userId = user.GetId();
+        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        if (!await SaveBalanceAsync(db, userId, id, input.BalanceDate!.Value, input.Balance!.Value, cancellationToken))
+        {
+            return AccountNotFound();
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return Results.NoContent();
     }
 
     /// <summary>
     /// Adds a reported balance. A second one for the same date corrects the first. Returns false if the user has no
-    /// such account.
+    /// such account. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>, because the account could otherwise
+    /// be deleted at the same moment.
     /// </summary>
     public static async Task<bool> SaveBalanceAsync(
         AppDbContext db, int userId, int accountId, DateOnly date, decimal amount, CancellationToken cancellationToken)
     {
-        // One statement, so that simultaneous requests for the same date cannot collide.
         var saved = await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO "ReportedBalances" ("AccountId", "Date", "Amount")
