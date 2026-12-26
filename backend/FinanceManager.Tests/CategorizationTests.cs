@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -79,7 +80,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         await CategorizeAsync(client, "Rate", category);
         await CategorizeAsync(client, "Film", category);
 
-        await (byImport ? ImportAsync(client, CreateFor(Savings, "20.12.2026", "0")) : CreateAccountAsync(client, "Sparen", Savings));
+        await (byImport ? ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"), "Neu") : CreateAccountAsync(client, "Sparen", Savings));
 
         Assert.Equal((null, null), await DescribeAsync(client, "Rate"));
         Assert.Equal((category, "User"), await DescribeAsync(client, "Film"));
@@ -101,7 +102,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
             var id = (await ListAsync(client)).Single().Id;
 
             var categorize = PutCategoryAsync(client, id, category);
-            await Task.WhenAll(categorize, ImportAsync(client, CreateFor(Savings, "20.12.2026", "0")));
+            await Task.WhenAll(categorize, ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"), "Neu"));
 
             Assert.Contains((await categorize).StatusCode, new[] { HttpStatusCode.NoContent, HttpStatusCode.Conflict });
             var transfer = (await ListAsync(client)).Single();
@@ -164,39 +165,8 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         return client;
     }
 
-    private async Task CreateAccountAsync(HttpClient client, string name, string iban) =>
-        (await client.PostAsJsonAsync(
-            "/api/accounts", new { Name = name, Iban = iban, Balance = 0, BalanceDate = "2026-01-01" }, _cancellationToken))
-        .EnsureSuccessStatusCode();
-
-    private async Task ImportAsync(HttpClient client, byte[] file)
-    {
-        using var form = new MultipartFormDataContent
-        {
-            { new ByteArrayContent(file), "file", "umsaetze.csv" },
-            { new StringContent("Neu"), "accountName" },
-        };
-        (await client.PostAsync("/api/import", form, _cancellationToken)).EnsureSuccessStatusCode();
-    }
-
-    /// <summary>Names must be unique within a test.</summary>
-    private async Task<int> CreateCategoryAsync(HttpClient client, string name, int? parentId = null)
-    {
-        (await client.PostAsJsonAsync("/api/categories", new { name, parentId }, _cancellationToken)).EnsureSuccessStatusCode();
-        return (await ListCategoriesAsync(client)).Single(category => category.Name == name).Id;
-    }
-
     private async Task<Category[]> ListCategoriesAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!;
-
-    private Task<HttpResponseMessage> PutCategoryAsync(HttpClient client, int id, int? categoryId) =>
-        client.PutAsJsonAsync($"/api/transactions/{id}/category", new { categoryId }, _cancellationToken);
-
-    private async Task CategorizeAsync(HttpClient client, string purpose, int? categoryId)
-    {
-        var id = (await ListAsync(client)).Single(entry => entry.Purpose == purpose).Id;
-        (await PutCategoryAsync(client, id, categoryId)).EnsureSuccessStatusCode();
-    }
 
     private async Task<(int?, string?)> DescribeAsync(HttpClient client, string purpose)
     {

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -12,15 +13,9 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
-    private record Category(int Id, string Name);
-
     private record Account(int Id, string Name);
 
     private record Overview(Account[] Accounts);
-
-    private record Entry(int Id, string Purpose);
-
-    private record EntryList(Entry[] Transactions);
 
     private record Amounts(decimal[] Months, decimal Total);
 
@@ -178,35 +173,9 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task<HttpClient> CreateAccountsAsync()
     {
         var client = await app.LogInAsNewUserAsync();
-        foreach (var (name, iban) in new[] { ("Giro", Iban), ("Sparen", Savings) })
-        {
-            (await client.PostAsJsonAsync(
-                "/api/accounts", new { name, iban, Balance = 0, BalanceDate = "2026-01-01" }, _cancellationToken))
-                .EnsureSuccessStatusCode();
-        }
-
+        await CreateAccountAsync(client, "Giro", Iban);
+        await CreateAccountAsync(client, "Sparen", Savings);
         return client;
-    }
-
-    private async Task ImportAsync(HttpClient client, byte[] file)
-    {
-        using var form = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "umsaetze.csv" } };
-        (await client.PostAsync("/api/import", form, _cancellationToken)).EnsureSuccessStatusCode();
-    }
-
-    private async Task<int> CreateCategoryAsync(HttpClient client, string name, int? parentId = null)
-    {
-        (await client.PostAsJsonAsync("/api/categories", new { name, parentId }, _cancellationToken)).EnsureSuccessStatusCode();
-        return (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!.Single(c => c.Name == name).Id;
-    }
-
-    /// <summary>Purposes must be unique within a test.</summary>
-    private async Task CategorizeAsync(HttpClient client, string purpose, int categoryId)
-    {
-        var list = await client.GetFromJsonAsync<EntryList>("/api/transactions", _cancellationToken);
-        var id = list!.Transactions.Single(entry => entry.Purpose == purpose).Id;
-        (await client.PutAsJsonAsync($"/api/transactions/{id}/category", new { categoryId }, _cancellationToken))
-            .EnsureSuccessStatusCode();
     }
 
     private async Task<Report> GetReportAsync(HttpClient client, string query = "") =>

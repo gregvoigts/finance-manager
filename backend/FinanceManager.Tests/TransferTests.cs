@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -31,8 +32,6 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         string Counterparty, string Purpose, decimal Amount, bool Pending, bool HalfKnown);
 
     private record EntryList(Entry[] Transactions, int Total);
-
-    private record Category(int Id, string Name);
 
     private record Problem(string Detail);
 
@@ -674,13 +673,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         var client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("10.12.26", "Tagesgeld", "-100")));
         await ImportAsync(client, Sparen(In("10.12.26", "Erika", "100")));
-        (await client.PostAsJsonAsync("/api/categories", new { Name = "Sparrate" }, _cancellationToken)).EnsureSuccessStatusCode();
-        var category = (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!
-            .Single(category => category.Name == "Sparrate").Id;
+        var category = await CreateCategoryAsync(client, "Sparrate");
         foreach (var entry in await ListAsync(client))
         {
-            (await client.PutAsJsonAsync(
-                $"/api/transactions/{entry.Id}/category", new { CategoryId = category }, _cancellationToken)).EnsureSuccessStatusCode();
+            (await PutCategoryAsync(client, entry.Id, category)).EnsureSuccessStatusCode();
         }
 
         await MergeAllAsync(client);
@@ -779,11 +775,6 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         return client;
     }
 
-    private async Task CreateAccountAsync(HttpClient client, string name, string? iban) =>
-        (await client.PostAsJsonAsync(
-            "/api/accounts", new { Name = name, Iban = iban, Balance = 0, BalanceDate = "2026-01-01" }, _cancellationToken))
-        .EnsureSuccessStatusCode();
-
     /// <summary>Merges the only two entries.</summary>
     private async Task MergeAllAsync(HttpClient client) =>
         (await MergeAsync(client, [.. (await ListAsync(client)).Select(entry => entry.Id)])).EnsureSuccessStatusCode();
@@ -803,17 +794,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         .EnsureSuccessStatusCode();
 
     /// <summary>An unknown account is created with the given name.</summary>
-    private async Task<Summary> ImportAsync(HttpClient client, byte[] file, string accountName = "Neu")
-    {
-        using var form = new MultipartFormDataContent
-        {
-            { new ByteArrayContent(file), "file", "umsaetze.csv" },
-            { new StringContent(accountName), "accountName" },
-        };
-        var response = await client.PostAsync("/api/import", form, _cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<Summary>(_cancellationToken))!;
-    }
+    private static Task<Summary> ImportAsync(HttpClient client, byte[] file, string accountName = "Neu") =>
+        TestApi.ImportAsync<Summary>(client, file, accountName);
 
     private async Task<Overview> GetOverviewAsync(HttpClient client, string query = "") =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts" + query, _cancellationToken))!;

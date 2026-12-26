@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -33,7 +34,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
         Assert.Equal(Iban, (await ImportAsync(client, file)).UnknownIban);
         Assert.Empty((await GetOverviewAsync(client)).Accounts);
-        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(client, file, new string('x', 101))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostStatementAsync(client, file, new string('x', 101))).StatusCode);
         Assert.Empty((await GetOverviewAsync(client)).Accounts);
 
         Assert.Equal(new ImportResult(null, "Girokonto", 2, 0), await ImportAsync(client, file, " Girokonto "));
@@ -126,7 +127,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
         async Task<string> RefusedAsync(byte[] file)
         {
-            var response = await PostAsync(client, file);
+            var response = await PostStatementAsync(client, file);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             return await GetProblemAsync(response);
         }
@@ -137,7 +138,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     {
         var client = await app.LogInAsNewUserAsync();
 
-        var tooLarge = await PostAsync(client, new byte[5 * 1024 * 1024 + 1]);
+        var tooLarge = await PostStatementAsync(client, new byte[5 * 1024 * 1024 + 1]);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
         Assert.Contains("größer als 5 MB", await GetProblemAsync(tooLarge));
 
@@ -229,27 +230,12 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(1, (await ListAsync(owner)).Total);
 
         var anonymous = app.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(anonymous, file)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostStatementAsync(anonymous, file)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/transactions", _cancellationToken)).StatusCode);
     }
 
-    private async Task<HttpResponseMessage> PostAsync(HttpClient client, byte[] file, string? accountName = null)
-    {
-        using var form = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "umsaetze.csv" } };
-        if (accountName is not null)
-        {
-            form.Add(new StringContent(accountName), "accountName");
-        }
-
-        return await client.PostAsync("/api/import", form, _cancellationToken);
-    }
-
-    private async Task<ImportResult> ImportAsync(HttpClient client, byte[] file, string? accountName = null)
-    {
-        var response = await PostAsync(client, file, accountName);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<ImportResult>(_cancellationToken))!;
-    }
+    private static Task<ImportResult> ImportAsync(HttpClient client, byte[] file, string? accountName = null) =>
+        TestApi.ImportAsync<ImportResult>(client, file, accountName);
 
     private async Task<string> GetProblemAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>(_cancellationToken)).GetProperty("detail").GetString()!;

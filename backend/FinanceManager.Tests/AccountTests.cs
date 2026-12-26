@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 
 namespace FinanceManager.Tests;
 
@@ -20,8 +21,8 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         var client = await app.LogInAsNewUserAsync();
         Assert.Equal(0, (await GetOverviewAsync(client)).Total);
 
-        await CreateAsync(client, " Girokonto ", "de02 1203 0000 0000 2020 51", 200.55m, "2026-12-22");
-        await CreateAsync(client, "Bargeld", "", -0.10m, "2026-12-01");
+        await CreateAccountAsync(client, " Girokonto ", "de02 1203 0000 0000 2020 51", 200.55m, "2026-12-22");
+        await CreateAccountAsync(client, "Bargeld", "", -0.10m, "2026-12-01");
 
         var overview = await GetOverviewAsync(client);
         Assert.Equal(200.45m, overview.Total);
@@ -47,7 +48,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Single((await GetOverviewAsync(client)).Accounts);
 
         // The IBAN is unique per user, not across users.
-        await CreateAsync(await app.LogInAsNewUserAsync(), "Gemeinschaftskonto", Iban, 1, "2026-12-01");
+        await CreateAccountAsync(await app.LogInAsNewUserAsync(), "Gemeinschaftskonto", Iban, 1, "2026-12-01");
     }
 
     [Theory]
@@ -70,7 +71,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Newest_reported_balance_is_authoritative_and_the_same_date_replaces()
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
+        await CreateAccountAsync(client, "Girokonto", Iban, 100, "2026-12-10");
         var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
         Assert.Equal((100, new DateOnly(2026, 12, 10)), await AddAsync(50, "2026-12-01"));
@@ -92,7 +93,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Account_can_be_renamed()
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
+        await CreateAccountAsync(client, "Girokonto", Iban, 100, "2026-12-10");
         var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
         Assert.Equal(HttpStatusCode.NoContent, (await RenameAsync(client, id, " Haushalt ")).StatusCode);
@@ -105,7 +106,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task User_cannot_read_or_change_another_users_account()
     {
         var owner = await app.LogInAsNewUserAsync();
-        await CreateAsync(owner, "Girokonto", Iban, 100, "2026-12-10");
+        await CreateAccountAsync(owner, "Girokonto", Iban, 100, "2026-12-10");
         var before = (await GetOverviewAsync(owner)).Accounts.Single();
         var other = await app.LogInAsNewUserAsync();
 
@@ -126,7 +127,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         // Repeated, because the outcome depends on which request comes first.
         for (var attempt = 0; attempt < 30; attempt++)
         {
-            await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
+            await CreateAccountAsync(client, "Girokonto", Iban, 100, "2026-12-10");
             var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
             var reports = Enumerable.Range(1, 9).Select(day => PostBalanceAsync(client, id, 1, $"2026-12-0{day}")).ToArray();
@@ -143,18 +144,6 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     private Task<HttpResponseMessage> RenameAsync(HttpClient client, int id, string name) =>
         client.PutAsJsonAsync($"/api/accounts/{id}", new { Name = name }, _cancellationToken);
 
-    private Task<HttpResponseMessage> PostBalanceAsync(HttpClient client, int id, decimal balance, string balanceDate) =>
-        client.PostAsJsonAsync(
-            $"/api/accounts/{id}/balances", new { Balance = balance, BalanceDate = balanceDate }, _cancellationToken);
-
     private async Task<Overview> GetOverviewAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!;
-
-    private async Task<HttpResponseMessage> PostAccountAsync(
-        HttpClient client, string? name, string? iban, decimal? balance, string? balanceDate) =>
-        await client.PostAsJsonAsync(
-            "/api/accounts", new { Name = name, Iban = iban, Balance = balance, BalanceDate = balanceDate }, _cancellationToken);
-
-    private async Task CreateAsync(HttpClient client, string name, string? iban, decimal balance, string balanceDate) =>
-        (await PostAccountAsync(client, name, iban, balance, balanceDate)).EnsureSuccessStatusCode();
 }

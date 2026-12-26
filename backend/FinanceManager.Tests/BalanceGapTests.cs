@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -22,7 +23,7 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Gap_is_shown_until_the_missing_movements_are_imported()
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAccountAsync(client, "Giro", Iban, 100);
+        await CreateAccountAsync(client, "Giro", Iban, 100, "2026-12-01");
 
         var incomplete = Create("20.12.2026", "50", Out("15.12.26", "Kino", "-20"));
         Gap[] expected = [new(Day(1), Day(20), -30)];
@@ -38,7 +39,7 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Balances_entered_by_hand_are_compared_in_pairs_at_the_end_of_their_days()
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAccountAsync(client, "Giro", Iban, 0);
+        await CreateAccountAsync(client, "Giro", Iban, 0, "2026-12-01");
         // Not in the order of their dates.
         await ReportBalanceAsync(client, "Giro", 25, 130.01m);
         await ReportBalanceAsync(client, "Giro", 10, 100);
@@ -58,8 +59,8 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Transfer_closes_or_causes_a_gap_on_the_other_account()
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAccountAsync(client, "Giro", Iban, 0);
-        await CreateAccountAsync(client, "Sparen", Savings, 0);
+        await CreateAccountAsync(client, "Giro", Iban, 0, "2026-12-01");
+        await CreateAccountAsync(client, "Sparen", Savings, 0, "2026-12-01");
         await ReportBalanceAsync(client, "Sparen", 20, 100);
         Assert.Equal([new(Day(1), Day(20), 100)], await GetGapsAsync(client, "Sparen"));
 
@@ -76,28 +77,12 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     private static string ToSavings(string date, string amount) =>
         Row(date, "Gebucht", "Erika Beispiel", "Erika Beispiel", "Sparen", "Ausgang", amount, iban: Savings);
 
-    /// <summary>The balance is reported for December 1.</summary>
-    private async Task CreateAccountAsync(HttpClient client, string name, string iban, decimal balance) =>
-        (await client.PostAsJsonAsync(
-            "/api/accounts", new { Name = name, Iban = iban, Balance = balance, BalanceDate = Day(1) }, _cancellationToken))
-        .EnsureSuccessStatusCode();
-
-    private async Task ReportBalanceAsync(HttpClient client, string name, int day, decimal balance)
-    {
-        var id = (await GetAccountAsync(client, name)).Id;
-        (await client.PostAsJsonAsync(
-            $"/api/accounts/{id}/balances", new { Balance = balance, BalanceDate = Day(day) }, _cancellationToken))
-            .EnsureSuccessStatusCode();
-    }
+    private async Task ReportBalanceAsync(HttpClient client, string name, int day, decimal balance) =>
+        (await PostBalanceAsync(client, (await GetAccountAsync(client, name)).Id, balance, $"2026-12-{day:00}")).EnsureSuccessStatusCode();
 
     /// <summary>Returns the gaps in the import summary.</summary>
-    private async Task<Gap[]> ImportAsync(HttpClient client, byte[] file)
-    {
-        using var form = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "umsaetze.csv" } };
-        var response = await client.PostAsync("/api/import", form, _cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<Summary>(_cancellationToken))!.BalanceGaps;
-    }
+    private static async Task<Gap[]> ImportAsync(HttpClient client, byte[] file) =>
+        (await TestApi.ImportAsync<Summary>(client, file)).BalanceGaps;
 
     private async Task<Gap[]> GetGapsAsync(HttpClient client, string name) => (await GetAccountAsync(client, name)).BalanceGaps;
 

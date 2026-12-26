@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -14,8 +15,6 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
-
-    private record Category(int Id, string Name);
 
     private record Entry(
         int Id, string? TransferAccountName, string Purpose, int? CategoryId, string? CategorizedBy, int? Confidence, bool Uncertain);
@@ -340,7 +339,7 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task<HttpClient> CreateGiroAsync(FakeAiEndpoint? endpoint)
     {
         var client = await app.LogInAsNewUserAsync();
-        await CreateAccountAsync(client, "Giro", Iban);
+        await CreateAccountAsync(client, "Giro", Iban, 4711.42m);
         if (endpoint is not null)
         {
             await ConfigureAsync(client, endpoint);
@@ -354,33 +353,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
             "/api/ai-settings", new { endpoint.Url, Model = "m", ConfidenceThreshold = threshold }, _cancellationToken))
         .EnsureSuccessStatusCode();
 
-    private async Task CreateAccountAsync(HttpClient client, string name, string iban) =>
-        (await client.PostAsJsonAsync(
-            "/api/accounts", new { Name = name, Iban = iban, Balance = 4711.42, BalanceDate = "2026-01-01" }, _cancellationToken))
-        .EnsureSuccessStatusCode();
-
-    private async Task ImportAsync(HttpClient client, params string[] rows)
-    {
-        using var form = new MultipartFormDataContent
-        {
-            { new ByteArrayContent(Create("20.12.2026", "0", rows)), "file", "umsaetze.csv" },
-        };
-        (await client.PostAsync("/api/import", form, _cancellationToken)).EnsureSuccessStatusCode();
-    }
-
-    private async Task<int> CreateCategoryAsync(HttpClient client, string name, int? parentId = null)
-    {
-        (await client.PostAsJsonAsync("/api/categories", new { name, parentId }, _cancellationToken)).EnsureSuccessStatusCode();
-        // Names are not unique, so take the newest.
-        return (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!.Max(category => category.Id);
-    }
-
-    private async Task CategorizeAsync(HttpClient client, string purpose, int? categoryId)
-    {
-        var id = (await ListAsync(client)).Single(entry => entry.Purpose == purpose).Id;
-        (await client.PutAsJsonAsync($"/api/transactions/{id}/category", new { categoryId }, _cancellationToken))
-            .EnsureSuccessStatusCode();
-    }
+    private static Task ImportAsync(HttpClient client, params string[] rows) =>
+        TestApi.ImportAsync(client, Create("20.12.2026", "0", rows));
 
     private Task<HttpResponseMessage> StartAsync(HttpClient client) =>
         client.PostAsync("/api/ai-categorization", null, _cancellationToken);

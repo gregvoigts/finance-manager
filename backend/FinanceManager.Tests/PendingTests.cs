@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
@@ -230,9 +231,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
         var client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create("18.12.2026", "100", Out("18.12.26", "Kino", "-9", status: Pending)));
         var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
-        (await client.PostAsJsonAsync(
-            $"/api/accounts/{id}/balances", new { Balance = 100, BalanceDate = "2026-12-22" }, _cancellationToken))
-            .EnsureSuccessStatusCode();
+        (await PostBalanceAsync(client, id, 100, "2026-12-22")).EnsureSuccessStatusCode();
 
         var newer = Create("20.12.2026", "100", Out("19.12.26", "Hotel", "-50", status: Pending));
         Assert.Equal((1, 0, 0, 0, 1), (await ImportAsync(client, newer)).Counts);
@@ -242,17 +241,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     /// <summary>Every account is created with the name "Konto" if the statement's one is unknown.</summary>
-    private async Task<Summary> ImportAsync(HttpClient client, byte[] file)
-    {
-        using var form = new MultipartFormDataContent
-        {
-            { new ByteArrayContent(file), "file", "umsaetze.csv" },
-            { new StringContent("Konto"), "accountName" },
-        };
-        var response = await client.PostAsync("/api/import", form, _cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<Summary>(_cancellationToken))!;
-    }
+    private static Task<Summary> ImportAsync(HttpClient client, byte[] file) => TestApi.ImportAsync<Summary>(client, file, "Konto");
 
     private async Task<Overview> GetOverviewAsync(HttpClient client, string query = "") =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts" + query, _cancellationToken))!;

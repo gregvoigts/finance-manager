@@ -4,6 +4,7 @@ using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using static FinanceManager.Tests.TestApi;
 
 namespace FinanceManager.Tests;
 
@@ -56,9 +57,9 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
     public async Task Category_can_be_created_renamed_moved_and_deleted()
     {
         var client = await app.LogInAsNewUserAsync();
-        var home = await CreateAsync(client, " Wohnen ");
-        var car = await CreateAsync(client, "Auto");
-        var fuel = await CreateAsync(client, "Tanken", home);
+        var home = await CreateCategoryAsync(client, " Wohnen ");
+        var car = await CreateCategoryAsync(client, "Auto");
+        var fuel = await CreateCategoryAsync(client, "Tanken", home);
         Assert.Equal([(car, "Auto", null), (fuel, "Tanken", home), (home, "Wohnen", null)], await DescribeAsync(client));
 
         await AssertStatusAsync(HttpStatusCode.NoContent, PutAsync(client, fuel, "Benzin", car));
@@ -78,9 +79,9 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
     public async Task Third_level_is_refused()
     {
         var client = await app.LogInAsNewUserAsync();
-        var top = await CreateAsync(client, "A");
-        var sub = await CreateAsync(client, "B", top);
-        var other = await CreateAsync(client, "C");
+        var top = await CreateCategoryAsync(client, "A");
+        var sub = await CreateCategoryAsync(client, "B", top);
+        var other = await CreateCategoryAsync(client, "C");
         var before = await DescribeAsync(client);
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(client, "D", sub));
@@ -98,8 +99,8 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         var client = await app.LogInAsNewUserAsync();
         for (var i = 0; i < 10; i++)
         {
-            var a = await CreateAsync(client, "A");
-            var b = await CreateAsync(client, "B");
+            var a = await CreateCategoryAsync(client, "A");
+            var b = await CreateCategoryAsync(client, "B");
             var responses = await Task.WhenAll(
                 PutAsync(client, a, "A", b), PutAsync(client, b, "B", a), PostAsync(client, "C", a), PostAsync(client, "D", b));
             Assert.All(responses, response => Assert.True((int)response.StatusCode < 500));
@@ -113,9 +114,9 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
     public async Task Another_users_categories_are_out_of_reach()
     {
         var owner = await app.LogInAsNewUserAsync();
-        var foreign = await CreateAsync(owner, "Privat");
+        var foreign = await CreateCategoryAsync(owner, "Privat");
         var client = await app.LogInAsNewUserAsync();
-        var own = await CreateAsync(client, "Eigene");
+        var own = await CreateCategoryAsync(client, "Eigene");
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(client, "Unter", foreign));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PutAsync(client, own, "Eigene", foreign));
@@ -131,13 +132,6 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
 
     private Task<HttpResponseMessage> PutAsync(HttpClient client, int id, string name, int? parentId = null) =>
         client.PutAsJsonAsync($"/api/categories/{id}", new { name, parentId }, _cancellationToken);
-
-    private async Task<int> CreateAsync(HttpClient client, string name, int? parentId = null)
-    {
-        var known = (await ListAsync(client)).Select(c => c.Id).ToHashSet();
-        await AssertStatusAsync(HttpStatusCode.NoContent, PostAsync(client, name, parentId));
-        return (await ListAsync(client)).Single(c => !known.Contains(c.Id)).Id;
-    }
 
     private async Task<Category[]> ListAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!;
