@@ -22,6 +22,8 @@ public static class AccountEndpoints
         api.MapGet("/accounts", GetOverviewAsync);
         api.MapPost("/accounts", CreateAsync);
         api.MapPut("/accounts/{id:int}", RenameAsync);
+        api.MapGet("/accounts/{id:int}/deletion", PreviewDeletionAsync);
+        api.MapDelete("/accounts/{id:int}", DeleteAsync);
         api.MapPost("/accounts/{id:int}/balances", ReportBalanceAsync);
     }
 
@@ -158,6 +160,43 @@ public static class AccountEndpoints
             .Where(account => account.Id == id && account.UserId == userId)
             .ExecuteUpdateAsync(account => account.SetProperty(a => a.Name, name), cancellationToken);
         return renamed == 0 ? AccountNotFound() : Results.NoContent();
+    }
+
+    /// <summary>Returns how many transactions <see cref="DeleteAsync"/> would delete and how many transfers it would convert.</summary>
+    private static async Task<IResult> PreviewDeletionAsync(
+        int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        var userId = user.GetId();
+        var counts = await db.Accounts
+            .Where(account => account.Id == id && account.UserId == userId)
+            .Select(account => new
+            {
+                Transactions = account.MovementSides.Count(side => side.Movement.Sides.Count == 1),
+                Transfers = account.MovementSides.Count(side => side.Movement.Sides.Count > 1),
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return counts is null ? AccountNotFound() : Results.Ok(counts);
+    }
+
+    /// <summary>
+    /// Deletes an account with its transactions. A transfer loses only this account's side, which makes it a transaction
+    /// of the other account.
+    /// </summary>
+    private static async Task<IResult> DeleteAsync(
+        int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        var userId = user.GetId();
+        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        await db.Movements
+            .Where(movement => movement.Sides.Count == 1
+                && movement.Sides.Any(side => side.AccountId == id && side.Account.UserId == userId))
+            .ExecuteDeleteAsync(cancellationToken);
+        // The database deletes the account's sides and reported balances with it.
+        var deleted = await db.Accounts
+            .Where(account => account.Id == id && account.UserId == userId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return deleted == 0 ? AccountNotFound() : Results.NoContent();
     }
 
     private static async Task<IResult> ReportBalanceAsync(

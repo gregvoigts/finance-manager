@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using static FinanceManager.Tests.TestStatement;
 
@@ -30,6 +31,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         string Counterparty, string Purpose, decimal Amount, bool Pending);
 
     private record EntryList(Entry[] Transactions, int Total);
+
+    private record Deletion(int Transactions, int Transfers);
 
     [Theory]
     [InlineData(true)]
@@ -344,6 +347,129 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((1, 2, 1, 0, 1, 0), summary.Counts);
     }
 
+    [Fact]
+    public async Task Deleting_an_account_deletes_its_transactions_and_changes_no_other_balance()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(
+            ToSavings("10.12.26", "beidseitig"), ToSavings("20.12.26", "nur Giro", amount: "-50"),
+            ToSavings("22.12.26", "vorgemerkt", Pending, "-7"),
+            Out("10.12.26", "Kino", "-9"), Out("22.12.26", "Hotel", "-30", status: Pending)));
+        await ImportAsync(client, Sparen(
+            FromGiro("12.12.26", "Eingang"), FromGiro("28.12.26", "nur Sparen", amount: "3"), In("15.12.26", "Bank", "1")));
+        string[] dates = ["2025-12-31", "2026-12-01", "2026-12-11", "2026-12-12", "2026-12-15", "2026-12-20", "2026-12-28"];
+        var before = await SavingsBalancesAsync();
+
+        Assert.Equal(new Deletion(Transactions: 2, Transfers: 4), await GetDeletionAsync(client, "Giro"));
+        await DeleteAsync(client, "Giro");
+
+        Assert.Equal(before, await SavingsBalancesAsync());
+        Assert.Equal("Sparen", Assert.Single((await GetOverviewAsync(client)).Accounts).Name);
+        var entries = await ListAsync(client);
+        Assert.Equal(
+            [("nur Sparen", 3, false), ("vorgemerkt", 7, true), ("nur Giro", 50, false), ("Bank", 1, false), ("Eingang", 100, false)],
+            entries.Select(entry => (entry.Counterparty == "Bank" ? "Bank" : entry.Purpose, entry.Amount, entry.Pending)));
+        Assert.All(entries, entry => Assert.Equal(("Sparen", null), (entry.AccountName, entry.TransferAccountName)));
+
+        async Task<List<(decimal, decimal)>> SavingsBalancesAsync()
+        {
+            var balances = new List<(decimal, decimal)>();
+            foreach (var query in dates.Select(date => "?date=" + date).Append(""))
+            {
+                var savings = (await GetOverviewAsync(client, query)).Accounts.Single(account => account.Name == "Sparen");
+                balances.Add((savings.Balance, savings.ProjectedBalance));
+            }
+
+            return balances;
+        }
+    }
+
+    [Fact]
+    public async Task User_cannot_delete_the_account_of_another()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26"), Out("10.12.26", "Kino", "-9")));
+        var id = await GetIdAsync(client, "Giro");
+        var stranger = await app.LogInAsNewUserAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"/api/accounts/{id}/deletion", _cancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.DeleteAsync($"/api/accounts/{id}", _cancellationToken)).StatusCode);
+
+        Assert.Equal(2, (await GetOverviewAsync(client)).Accounts.Length);
+        Assert.Equal(2, (await ListAsync(client)).Length);
+    }
+
+    [Fact]
+    public async Task Statement_completes_the_movement_that_only_the_deleted_account_had_shown()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "nah"), ToSavings("20.12.26", "zu weit")));
+        await DeleteAsync(client, "Giro");
+        var id = (await ListAsync(client)).Single(entry => entry.Purpose == "nah").Id;
+
+        // The first row is 5 days away from the first movement; the second is 6 days away from the other one.
+        var file = Sparen(FromGiro("15.12.26", "Eingang"), FromGiro("26.12.26", "neu"));
+        Assert.Equal((1, 1, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
+        Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
+
+        var entries = await ListAsync(client);
+        Assert.Equal(["neu", "zu weit", "Eingang"], entries.Select(entry => entry.Purpose));
+        Assert.Equal((id, new DateOnly(2026, 12, 15)), (entries[2].Id, entries[2].BookingDate));
+        Assert.All(entries, entry => Assert.Null(entry.TransferAccountName));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Creating_the_deleted_account_again_restores_the_transfer(bool giroFirst)
+    {
+        var client = await CreateAccountsAsync();
+        var giro = Giro(ToSavings("10.12.26", "Rate"));
+        var savings = Sparen(FromGiro("12.12.26", "Eingang"));
+        await ImportAsync(client, giro);
+        await DeleteAsync(client, "Giro");
+        await CreateAccountAsync(client, "Giro", Iban);
+
+        // No statement of either existing account has shown the transfer now.
+        await AssertStateAsync(client, giro: ("2026-12-10", false), savings: ("2026-12-10", false));
+        var files = giroFirst ? new[] { giro, savings } : [savings, giro];
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, files[0])).Counts);
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, files[1])).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, files[0])).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, files[1])).Counts);
+
+        await AssertStateAsync(client, giro: ("2026-12-10", false), savings: ("2026-12-12", false));
+        Assert.Equal("Rate", (await SideAsync(client, "Giro")).Purpose);
+        Assert.Equal("Eingang", (await SideAsync(client, "Sparen")).Purpose);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pending_movement_no_statement_vouches_for_is_completed_or_dropped(bool recreated)
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(
+            ToSavings("10.12.26", "erscheint", Pending), ToSavings("11.12.26", "erscheint nie", Pending, "-50")));
+        await DeleteAsync(client, "Giro");
+        if (recreated)
+        {
+            await CreateAccountAsync(client, "Giro", Iban);
+        }
+
+        // A statement that does not cover the booking date says nothing about the movement.
+        await ImportAsync(client, CreateForPeriod("01.11.2026 - 30.11.2026", Savings, "30.11.2026", "0"));
+        Assert.Equal(2, (await ListAsync(client)).Length);
+
+        var file = Sparen(FromGiro("12.12.26", "Eingang"));
+        var summary = await ImportAsync(client, file);
+        Assert.Equal((0, recreated ? 0 : 1, 0, 0, recreated ? 1 : 0, 1), summary.Counts);
+        Assert.Equal("erscheint nie", Assert.Single(summary.DroppedPending).Purpose);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
+        var entry = await SideAsync(client, "Sparen");
+        Assert.Equal(("Eingang", 100, false), (entry.Purpose, entry.Amount, entry.Pending));
+    }
+
     /// <summary>Checks the only transfer of 100 from "Giro" to "Sparen": each side's date and status, and all balances.</summary>
     private async Task AssertStateAsync(HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
     {
@@ -387,6 +513,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             "/api/accounts", new { Name = name, Iban = iban, Balance = 0, BalanceDate = "2026-01-01" }, _cancellationToken))
         .EnsureSuccessStatusCode();
 
+    private async Task<int> GetIdAsync(HttpClient client, string accountName) =>
+        (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == accountName).Id;
+
+    private async Task<Deletion> GetDeletionAsync(HttpClient client, string accountName) =>
+        (await client.GetFromJsonAsync<Deletion>(
+            $"/api/accounts/{await GetIdAsync(client, accountName)}/deletion", _cancellationToken))!;
+
+    private async Task DeleteAsync(HttpClient client, string accountName) =>
+        (await client.DeleteAsync($"/api/accounts/{await GetIdAsync(client, accountName)}", _cancellationToken))
+        .EnsureSuccessStatusCode();
+
     /// <summary>An unknown account is created with the given name.</summary>
     private async Task<Summary> ImportAsync(HttpClient client, byte[] file, string accountName = "Neu")
     {
@@ -414,8 +551,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<Entry[]> SidesAsync(HttpClient client, string accountName, string query = "")
     {
-        var id = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == accountName).Id;
-        return await ListAsync(client, $"?accountId={id}{query}");
+        return await ListAsync(client, $"?accountId={await GetIdAsync(client, accountName)}{query}");
     }
 
     private async Task<Entry> SideAsync(HttpClient client, string accountName) =>
