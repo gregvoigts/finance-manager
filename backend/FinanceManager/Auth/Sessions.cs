@@ -30,6 +30,7 @@ public static class Sessions
             };
             options.Events.OnValidatePrincipal = RejectEndedSessionAsync;
         });
+        services.AddSingleton(TimeProvider.System);
         services.AddSingleton<LoginThrottle>();
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());

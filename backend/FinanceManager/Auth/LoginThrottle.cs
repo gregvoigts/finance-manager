@@ -5,14 +5,15 @@ namespace FinanceManager.Auth;
 /// </summary>
 // shortcut: one counter for all clients, so a guesser also delays the owner by up to a minute; count per address if
 // the app is ever reachable by strangers.
-public class LoginThrottle
+public class LoginThrottle(TimeProvider time)
 {
     private const int FreeAttempts = 4;
     private const int MaxBlockSeconds = 60;
 
     private readonly Lock _lock = new();
     private int _attempts;
-    private long _blockedUntil;
+    private long _blockedSince;
+    private TimeSpan _block;
 
     /// <summary>
     /// Returns how long to wait, or zero if the attempt may go ahead. An allowed attempt counts as failed until
@@ -22,16 +23,17 @@ public class LoginThrottle
     {
         lock (_lock)
         {
-            var now = Environment.TickCount64;
-            if (now < _blockedUntil)
+            var wait = _block - time.GetElapsedTime(_blockedSince);
+            if (wait > TimeSpan.Zero)
             {
-                return TimeSpan.FromMilliseconds(_blockedUntil - now);
+                return wait;
             }
 
             _attempts++;
             if (_attempts > FreeAttempts)
             {
-                _blockedUntil = now + (long)(1000 * Math.Min(Math.Pow(2, _attempts - FreeAttempts - 1), MaxBlockSeconds));
+                _blockedSince = time.GetTimestamp();
+                _block = TimeSpan.FromSeconds(Math.Min(Math.Pow(2, _attempts - FreeAttempts - 1), MaxBlockSeconds));
             }
 
             return TimeSpan.Zero;
@@ -43,7 +45,7 @@ public class LoginThrottle
         lock (_lock)
         {
             _attempts = 0;
-            _blockedUntil = 0;
+            _block = TimeSpan.Zero;
         }
     }
 }
