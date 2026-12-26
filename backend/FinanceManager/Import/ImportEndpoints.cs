@@ -125,7 +125,7 @@ public static class ImportEndpoints
         var transfers = matcher.Matches.Skip(known).Count(match => OtherSide(match.Side) is not null);
         known = matcher.Matches.Count - transfers;
 
-        // No statement of an existing account has shown these, so no other one could ever drop or book them.
+        // No existing account's statement has shown these, so without this they could stay pending forever.
         foreach (var side in FindMissing().Where(side => side.Original is null && OtherSide(side) is not { Original: not null }))
         {
             dropped.Add(side);
