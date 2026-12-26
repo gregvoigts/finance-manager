@@ -22,6 +22,30 @@ namespace FinanceManager.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ApiKey")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ConfidenceThreshold")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("AiSettings");
+                });
+
             modelBuilder.Entity("FinanceManager.Data.User", b =>
                 {
                     b.Property<int>("Id")
@@ -66,6 +90,15 @@ namespace FinanceManager.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("DataProtectionKeys");
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+                {
+                    b.HasOne("FinanceManager.Data.User", null)
+                        .WithOne()
+                        .HasForeignKey("FinanceManager.Data.AiSettings", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

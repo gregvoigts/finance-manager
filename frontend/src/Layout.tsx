@@ -2,11 +2,13 @@ import { AppShell, Burger, Button, Group, NavLink, Text, Title } from '@mantine/
 import { useDisclosure } from '@mantine/hooks'
 import type { ReactNode } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router'
+import { AiSettingsPage } from './AiSettingsPage'
 import { api } from './api'
 
 /** Every page of the app, in navigation order. */
 const pages: { path: string; label: string; element: ReactNode }[] = [
   { path: '/', label: 'Übersicht', element: <Text>Hier entsteht deine Finanzübersicht.</Text> },
+  { path: '/ai-settings', label: 'KI-Einstellungen', element: <AiSettingsPage /> },
 ]
 
 /** The frame around all pages once the user is logged in. */

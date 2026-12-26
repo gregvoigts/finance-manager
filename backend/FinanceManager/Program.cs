@@ -1,3 +1,4 @@
+using FinanceManager.Ai;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using FinanceManager.Health;
@@ -8,6 +9,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Database")));
 builder.Services.AddSessions();
+builder.Services.AddAi();
 
 var app = builder.Build();
 
@@ -30,6 +32,7 @@ app.UseAuthorization();
 var api = app.MapGroup("/api");
 api.MapHealth();
 api.MapAuth();
+api.MapAiSettings();
 api.MapFallback("{**path}", () => Results.NotFound());
 
 app.MapFallbackToFile("index.html").AllowAnonymous();

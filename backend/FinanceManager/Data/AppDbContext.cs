@@ -7,11 +7,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 {
     public DbSet<User> Users => Set<User>();
 
+    public DbSet<AiSettings> AiSettings => Set<AiSettings>();
+
     /// <summary>The session signing keys, kept here so that sessions survive replacing the app container.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<User>().HasIndex(user => user.Name).IsUnique();
+
+        modelBuilder.Entity<AiSettings>().HasKey(settings => settings.UserId);
+        modelBuilder.Entity<AiSettings>().HasOne<User>().WithOne().HasForeignKey<AiSettings>(settings => settings.UserId);
     }
 }
