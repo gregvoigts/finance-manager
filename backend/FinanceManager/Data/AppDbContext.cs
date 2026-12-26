@@ -6,6 +6,8 @@ namespace FinanceManager.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<ReportedBalance> ReportedBalances => Set<ReportedBalance>();
 
     /// <summary>The session signing keys, kept here so that sessions survive replacing the app container.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
@@ -13,5 +15,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<User>().HasIndex(user => user.Name).IsUnique();
+        modelBuilder.Entity<Account>(account =>
+        {
+            account.HasOne<User>().WithMany().HasForeignKey(a => a.UserId);
+            // Accounts without an IBAN do not conflict, because Postgres treats nulls as distinct.
+            account.HasIndex(a => new { a.UserId, a.Iban }).IsUnique();
+        });
     }
 }

@@ -2,11 +2,14 @@ import { AppShell, Burger, Button, Group, NavLink, Text, Title } from '@mantine/
 import { useDisclosure } from '@mantine/hooks'
 import type { ReactNode } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router'
+import { AccountsPage } from './AccountsPage'
 import { api } from './api'
+import { OverviewPage } from './OverviewPage'
 
 /** Every page of the app, in navigation order. */
 const pages: { path: string; label: string; element: ReactNode }[] = [
-  { path: '/', label: 'Übersicht', element: <Text>Hier entsteht deine Finanzübersicht.</Text> },
+  { path: '/', label: 'Übersicht', element: <OverviewPage /> },
+  { path: '/konten', label: 'Konten', element: <AccountsPage /> },
 ]
 
 /** The frame around all pages once the user is logged in. */

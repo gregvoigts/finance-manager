@@ -1,3 +1,4 @@
+using FinanceManager.Accounts;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using FinanceManager.Health;
@@ -30,6 +31,7 @@ app.UseAuthorization();
 var api = app.MapGroup("/api");
 api.MapHealth();
 api.MapAuth();
+api.MapAccounts();
 api.MapFallback("{**path}", () => Results.NotFound());
 
 app.MapFallbackToFile("index.html").AllowAnonymous();
