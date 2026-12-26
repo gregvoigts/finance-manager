@@ -739,15 +739,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
-    /// <summary>Checks the only transfer of 100 from "Giro" to "Sparen": each side's date and status, and all balances.</summary>
+    /// <summary>Checks the only transfer of 100 from "Giro" to "Sparen": each side's date, the status, and all balances.</summary>
     private async Task AssertStateAsync(HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
     {
         Assert.Single(await ListAsync(client));
         var (giroSide, savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
-        Assert.Equal((DateOnly.Parse(giro.Date), -100, giro.Pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
+        // The list marks the transfer as pending from both sides; the balances tell which side is.
+        var pending = giro.Pending || savings.Pending;
+        Assert.Equal((DateOnly.Parse(giro.Date), -100, pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
         Assert.Equal((giroSide.BookingDate, savingsSide.BookingDate), (giroSide.ValueDate, savingsSide.ValueDate));
         Assert.Equal(
-            (DateOnly.Parse(savings.Date), 100, savings.Pending),
+            (DateOnly.Parse(savings.Date), 100, pending),
             (savingsSide.BookingDate, savingsSide.Amount, savingsSide.Pending));
 
         var overview = await GetOverviewAsync(client);

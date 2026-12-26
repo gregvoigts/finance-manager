@@ -94,7 +94,8 @@ public static class TransactionEndpoints
                     side.CounterpartyIban,
                     side.Purpose,
                     side.Amount,
-                    side.Pending,
+                    // A transfer is final only when both sides are.
+                    Pending = side.Movement.Sides.Any(either => either.Pending),
                     side.Movement.CategoryId,
                     side.Movement.CategorizedBy,
                     side.Movement.Confidence,
