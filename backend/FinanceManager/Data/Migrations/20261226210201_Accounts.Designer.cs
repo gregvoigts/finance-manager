@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace FinanceManager.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261226210446_AiSettings")]
-    partial class AiSettings
+    [Migration("20261226210201_Accounts")]
+    partial class Accounts
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -25,28 +25,47 @@ namespace FinanceManager.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+            modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Iban")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
 
-                    b.Property<string>("ApiKey")
-                        .HasColumnType("text");
+                    b.HasKey("Id");
 
-                    b.Property<int>("ConfidenceThreshold")
+                    b.HasIndex("UserId", "Iban")
+                        .IsUnique();
+
+                    b.ToTable("Accounts");
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
+                {
+                    b.Property<int>("AccountId")
                         .HasColumnType("integer");
 
-                    b.Property<string>("Model")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
 
-                    b.Property<string>("Url")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
-                    b.HasKey("UserId");
+                    b.HasKey("AccountId", "Date");
 
-                    b.ToTable("AiSettings");
+                    b.ToTable("ReportedBalances");
                 });
 
             modelBuilder.Entity("FinanceManager.Data.User", b =>
@@ -95,13 +114,27 @@ namespace FinanceManager.Data.Migrations
                     b.ToTable("DataProtectionKeys");
                 });
 
-            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+            modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
                     b.HasOne("FinanceManager.Data.User", null)
-                        .WithOne()
-                        .HasForeignKey("FinanceManager.Data.AiSettings", "UserId")
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
+                {
+                    b.HasOne("FinanceManager.Data.Account", null)
+                        .WithMany("ReportedBalances")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.Account", b =>
+                {
+                    b.Navigation("ReportedBalances");
                 });
 #pragma warning restore 612, 618
         }

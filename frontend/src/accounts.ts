@@ -1,0 +1,45 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api } from './api'
+
+export interface Account {
+  id: number
+  name: string
+  iban: string | null
+  balance: number
+  balanceDate: string
+}
+
+interface Overview {
+  accounts: Account[]
+  total: number
+}
+
+export function useOverview() {
+  const [overview, setOverview] = useState<Overview>()
+  const [error, setError] = useState<string>()
+
+  const reload = useCallback(async () => {
+    try {
+      setOverview(await api<Overview>('/accounts'))
+      setError(undefined)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  return { overview, error, reload }
+}
+
+const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+
+export const formatMoney = (amount: number) => euro.format(amount)
+
+/** Formats an ISO date without a time, such as 2026-12-26. */
+export const formatDate = (date: string) =>
+  new Date(date).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
+
+export const formatIban = (iban: string) => iban.replace(/(.{4})(?=.)/g, '$1 ')

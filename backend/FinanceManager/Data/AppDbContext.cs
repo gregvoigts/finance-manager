@@ -6,6 +6,8 @@ namespace FinanceManager.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<ReportedBalance> ReportedBalances => Set<ReportedBalance>();
 
     public DbSet<AiSettings> AiSettings => Set<AiSettings>();
 
@@ -18,5 +20,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<AiSettings>().HasKey(settings => settings.UserId);
         modelBuilder.Entity<AiSettings>().HasOne<User>().WithOne().HasForeignKey<AiSettings>(settings => settings.UserId);
+
+        modelBuilder.Entity<Account>(account =>
+        {
+            account.HasOne<User>().WithMany().HasForeignKey(a => a.UserId);
+            // Accounts without an IBAN do not conflict, because Postgres treats nulls as distinct.
+            account.HasIndex(a => new { a.UserId, a.Iban }).IsUnique();
+        });
     }
 }
