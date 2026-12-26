@@ -11,7 +11,7 @@ public static partial class CategorizationPrompt
 {
     private const int MaxExamples = 5;
 
-    public record Example(string Counterparty, string Purpose, int Category);
+    public record Example(string Counterparty, int Category);
 
     private record Answer(int? Category, int? Confidence);
 
@@ -42,7 +42,7 @@ public static partial class CategorizationPrompt
             .OrderByDescending(side => side.Counterparty == counterparty)
             .ThenByDescending(side => side.BookingDate).ThenBy(side => side.MovementId)
             .Take(MaxExamples)
-            .Select(side => new Example(side.Counterparty, side.Purpose, side.Movement.CategoryId!.Value))
+            .Select(side => new Example(side.Counterparty, side.Movement.CategoryId!.Value))
             .ToListAsync(cancellationToken);
     }
 

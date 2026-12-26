@@ -92,9 +92,9 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
             "transaction":{"counterparty":"Rewe Süd","purpose":"Obst","amount":12.50,"direction":"outgoing"}
             """, GetPrompt(endpoint, 0));
         var prompt = GetPrompt(endpoint, 1);
-        var examples = string.Join(",", new[] { ("Rewe Süd", "Käse") }
-            .Concat(new[] { 6, 5, 4, 3 }.Select(day => ($"REWE Markt {day}", $"Brot {day}")))
-            .Select(example => $$"""{"counterparty":"{{example.Item1}}","purpose":"{{example.Item2}}","category":{{food}}}"""));
+        // Without the purposes of the older transactions.
+        var examples = string.Join(",", new[] { "Rewe Süd", "REWE Markt 6", "REWE Markt 5", "REWE Markt 4", "REWE Markt 3" }
+            .Select(counterparty => $$"""{"counterparty":"{{counterparty}}","category":{{food}}}"""));
         Assert.Equal(
             $$"""{"transaction":{"counterparty":"Rewe Süd","purpose":"Pfand \"zurück\"","amount":3.00,"direction":"incoming"}"""
             + $$""","categories":[{"id":{{fun}},"name":"Freizeit","parent":null},{"id":{{food}},"name":"Einkäufe","parent":null},"""

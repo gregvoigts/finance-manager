@@ -82,7 +82,8 @@ export function AiSettingsPage() {
       <Title order={2}>KI-Einstellungen</Title>
       <Alert color="yellow" title="Cloud-Dienste erhalten deine Umsatzdaten">
         Nach jedem Import sendet die App Gegenüber, Verwendungszweck und Betrag der Umsätze ohne Kategorie an die
-        eingetragene Adresse, dazu deine Kategorien und Beispiele deiner eigenen Zuordnungen.
+        eingetragene Adresse, dazu deine Kategorien und Beispiele deiner eigenen Zuordnungen. Die Beispiele enthalten
+        nur Gegenüber und Kategorie.
         Gehört sie zu einem Cloud-Dienst, verlassen diese Daten dein Heimnetz. Mit einem lokalen Modell, etwa in
         LM Studio oder Ollama, bleiben sie dort.
       </Alert>
