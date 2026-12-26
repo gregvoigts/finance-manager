@@ -2,4 +2,15 @@
 *.csv
 !**/Fixtures/*.csv
 
+# Secrets
+.env
+
+# Build output
+bin/
+obj/
+node_modules/
+dist/
+*.tsbuildinfo
+TestResults/
+
 .claude/worktrees/
