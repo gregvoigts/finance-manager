@@ -240,7 +240,7 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     [Fact]
-    public async Task Triggers_during_a_run_add_new_transactions_to_it_without_asking_twice()
+    public async Task Triggers_during_a_run_repeat_it_once_for_everything_still_uncategorized()
     {
         await using var endpoint = await FakeAiEndpoint.StartAsync();
         var (asked, release) = Block(endpoint);
@@ -254,8 +254,30 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         release(FakeAiEndpoint.Answer("OK"));
         await WaitForEndAsync(client);
 
-        Assert.Equal(3, endpoint.Requests.Count);
-        Assert.Contains("Bier", GetPrompt(endpoint, 2));
+        string[] purposes = ["Tiere", "Film", "Bier"];
+        Assert.Equal(6, endpoint.Requests.Count);
+        Assert.All(purposes.Concat(purposes).Index(), asked => Assert.Contains(asked.Item, GetPrompt(endpoint, asked.Index)));
+    }
+
+    [Fact]
+    public async Task Trigger_during_a_run_includes_an_older_transaction_that_lost_its_category_meanwhile()
+    {
+        await using var endpoint = await FakeAiEndpoint.StartAsync();
+        var (asked, release) = Block(endpoint);
+        var client = await CreateGiroAsync(null);
+        var fun = await CreateCategoryAsync(client, "Freizeit");
+        await ImportAsync(client, Out("10.12.26", "Zoo", "-9", "Tiere"), Out("10.12.26", "Kino", "-9", "Film"));
+        await CategorizeAsync(client, "Tiere", fun);
+        await ConfigureAsync(client, endpoint);
+        await StartAsync(client);
+        await asked.WaitAsync(Patience, _cancellationToken);
+
+        await CategorizeAsync(client, "Tiere", null);
+        await StartAsync(client);
+        release(Answer(fun, 90));
+
+        Assert.Null(await WaitForEndAsync(client));
+        Assert.Equal(["Film", "Tiere"], await PurposesAsync(client, "?ai=true"));
     }
 
     [Fact]

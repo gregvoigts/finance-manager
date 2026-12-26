@@ -13,7 +13,7 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
     {
         public bool Active { get; set; }
 
-        /// <summary>Started again while active, so transactions may have been added after the last search.</summary>
+        /// <summary>Started again while active, so transactions may have been added or become uncategorized.</summary>
         public bool Repeat { get; set; }
 
         /// <summary>Why the last run failed, in German. Null after a successful one.</summary>
@@ -27,7 +27,7 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
     /// <summary>By user id. Also the lock for its values.</summary>
     private readonly Dictionary<int, Run> _runs = [];
 
-    /// <summary>Returns immediately. An active run also takes the transactions added since it started.</summary>
+    /// <summary>Returns immediately. An active run is repeated once for what is then uncategorized.</summary>
     public void Start(int userId)
     {
         lock (_runs)
@@ -75,9 +75,11 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         string? error = null;
         try
         {
-            var lastId = 0;
+            // Each repeat uses up a trigger and starts at the first transaction, because older ones may have become
+            // uncategorized meanwhile. Within a pass the ids only grow, so it ends even if the AI finds no category.
             do
             {
+                var lastId = 0;
                 while (await CategorizeNextAsync(userId, lastId, _stopping.Token) is { } id)
                 {
                     lastId = id;
