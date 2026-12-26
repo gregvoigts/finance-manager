@@ -117,7 +117,7 @@ function ActionModal({ action, onClose, onSaved }: { action: Action; onClose: ()
         {action.kind === 'create' && (
           <TextInput
             label="IBAN"
-            description="Optional. Ohne IBAN sind für das Konto keine Importe möglich."
+            description="Optional. Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich."
             value={iban}
             onChange={(event) => setIban(event.currentTarget.value)}
           />

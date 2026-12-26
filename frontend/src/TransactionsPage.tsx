@@ -7,6 +7,8 @@ import { api } from './api'
 interface Transaction {
   id: number
   accountName: string
+  /** The other account of a transfer, null for a transaction. */
+  transferAccountName: string | null
   bookingDate: string
   counterparty: string
   purpose: string
@@ -117,7 +119,12 @@ export function TransactionsPage() {
                     <Table.Td>{formatDate(transaction.bookingDate)}</Table.Td>
                     <Table.Td>{transaction.accountName}</Table.Td>
                     <Table.Td>
-                      {transaction.counterparty}
+                      {transaction.transferAccountName ?? transaction.counterparty}
+                      {transaction.transferAccountName !== null && (
+                        <Badge color="blue" variant="light" size="sm" ml="xs">
+                          Umbuchung
+                        </Badge>
+                      )}
                       {transaction.pending && (
                         <Badge color="yellow" variant="light" size="sm" ml="xs">
                           vorgemerkt

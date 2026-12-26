@@ -39,6 +39,33 @@ public class MovementSide
 
     public required string Purpose { get; set; }
 
-    /// <summary>All columns of the statement row exactly as in the file, because later imports are matched against them.</summary>
-    public required string[] Original { get; set; }
+    /// <summary>
+    /// All columns of the statement row exactly as in the file, because later imports are matched against them. Null for
+    /// the unknown side of a half-known transfer: no statement of this account has shown the movement yet.
+    /// </summary>
+    public string[]? Original { get; set; }
+
+    /// <summary>Creates the unknown side of a transfer whose other side is known.</summary>
+    public static MovementSide CreateUnknown(Account account, MovementSide known)
+    {
+        var side = new MovementSide { Account = account, Counterparty = "", CounterpartyIban = "", Purpose = "" };
+        side.Mirror(known);
+        return side;
+    }
+
+    /// <summary>
+    /// Makes this the unknown side, which uses the dates and status of the known one. Needs the known side's account.
+    /// </summary>
+    public void Mirror(MovementSide known)
+    {
+        BookingDate = known.BookingDate;
+        ValueDate = known.ValueDate;
+        Pending = known.Pending;
+        Amount = -known.Amount;
+        Counterparty = known.Account.Name;
+        // This account's statement will name the same IBAN, so that its row finds this side.
+        CounterpartyIban = known.Account.Iban ?? "";
+        Purpose = known.Purpose;
+        Original = null;
+    }
 }

@@ -48,10 +48,7 @@ public static class ImportEndpoints
         }
 
         var userId = user.GetId();
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        // Holds until the transaction ends, so that a user's imports run one at a time.
-        await db.Database.ExecuteSqlAsync(
-            $"""SELECT 1 FROM "Users" WHERE "Id" = {userId} FOR NO KEY UPDATE""", cancellationToken);
+        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
 
         var account = await db.Accounts.SingleOrDefaultAsync(
             a => a.UserId == userId && a.Iban == statement.Iban, cancellationToken);
@@ -84,65 +81,108 @@ public static class ImportEndpoints
         // Equal rows have equal booking dates, so other booked movements cannot match.
         var first = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Min();
         var last = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Max();
-        var known = await db.MovementSides
+        var sides = await db.MovementSides
             .Where(side => side.AccountId == account.Id
-                && (side.Pending || (side.BookingDate >= first && side.BookingDate <= last)))
-            .Include(side => side.Movement)
+                && (side.Pending || side.Original == null || (side.BookingDate >= first && side.BookingDate <= last)))
+            .Include(side => side.Movement.Sides).ThenInclude(side => side.Account)
             .OrderBy(side => side.MovementId)
             .ToListAsync(cancellationToken);
 
         // The order of the steps matters: each takes only what the previous ones left over.
-        var matcher = new StatementMatcher(statement.Rows, known);
+        var matcher = new StatementMatcher(statement.Rows, sides);
         matcher.MatchKnown();
         // An old statement could bring back movements that have since been booked or dropped.
         var isOld = statement.BalanceDate < account.NewestStatementDate;
         var skippedPending = isOld ? matcher.Rows.RemoveAll(row => row.Pending) : 0;
         matcher.MatchPending();
 
-        List<MovementSide> dropped = isOld ? [] : matcher.Sides.FindAll(side =>
-            side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
-        db.Movements.RemoveRange(dropped.Select(side => side.Movement));
+        List<MovementSide> missing = isOld ? [] : matcher.Sides.FindAll(side =>
+            side.Original is not null
+            && side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
+        var dropped = new List<MovementSide>();
+        foreach (var side in missing)
+        {
+            // Becoming unknown again before step 3 lets a row of this statement complete the side anew.
+            if (OtherSide(side) is { Original: not null } other)
+            {
+                side.Mirror(other);
+            }
+            else
+            {
+                dropped.Add(side);
+                matcher.Sides.Remove(side);
+                db.Movements.Remove(side.Movement);
+            }
+        }
+
         if (!isOld)
         {
             account.NewestStatementDate = statement.BalanceDate;
         }
 
+        var alreadySeen = matcher.Matches.Count;
+        matcher.MatchTransfers();
+        var transfers = matcher.Matches.Count - alreadySeen;
+
         var newlyBooked = 0;
         // A booked movement is final and never becomes pending again.
-        foreach (var (row, side) in matcher.Matches.Where(match => match.Side.Pending))
+        foreach (var (row, side) in matcher.Matches.Where(match => match.Side.Pending || match.Side.Original is null))
         {
-            newlyBooked += row.Pending ? 0 : 1;
+            newlyBooked += row.Pending || side.Original is null ? 0 : 1;
             // Copies the row's values to the columns of the same name.
             db.Entry(side).CurrentValues.SetValues(row);
+            if (OtherSide(side) is { Original: null } unknown)
+            {
+                unknown.Mirror(side);
+            }
         }
 
-        db.Movements.AddRange(matcher.Rows.Select(row => new Movement
+        var otherAccounts = await db.Accounts
+            .Where(other => other.UserId == account.UserId && other.Id != account.Id && other.Iban != null)
+            .ToDictionaryAsync(other => other.Iban!, cancellationToken);
+        var newTransactions = 0;
+        foreach (var row in matcher.Rows)
         {
-            Sides =
+            var side = new MovementSide
             {
-                new MovementSide
-                {
-                    AccountId = account.Id,
-                    BookingDate = row.BookingDate,
-                    ValueDate = row.ValueDate,
-                    Pending = row.Pending,
-                    Amount = row.Amount,
-                    Counterparty = row.Counterparty,
-                    CounterpartyIban = row.CounterpartyIban,
-                    Purpose = row.Purpose,
-                    Original = row.Original,
-                },
-            },
-        }));
+                Account = account,
+                BookingDate = row.BookingDate,
+                ValueDate = row.ValueDate,
+                Pending = row.Pending,
+                Amount = row.Amount,
+                Counterparty = row.Counterparty,
+                CounterpartyIban = row.CounterpartyIban,
+                Purpose = row.Purpose,
+                Original = row.Original,
+            };
+            var movement = new Movement { Sides = { side } };
+            if (otherAccounts.TryGetValue(row.CounterpartyIban, out var other))
+            {
+                movement.Sides.Add(MovementSide.CreateUnknown(other, side));
+                transfers++;
+            }
+            else
+            {
+                newTransactions++;
+            }
+
+            db.Movements.Add(movement);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return new
         {
             AccountName = account.Name,
-            New = matcher.Rows.Count,
-            AlreadyKnown = matcher.Matches.Count - newlyBooked,
+            New = newTransactions,
+            AlreadyKnown = alreadySeen - newlyBooked,
             NewlyBooked = newlyBooked,
             SkippedPending = skippedPending,
+            // Rows that were not known before and complete or create a transfer.
+            Transfers = transfers,
             DroppedPending = dropped.Select(side => new { side.BookingDate, side.Counterparty, side.Purpose, side.Amount }),
         };
     }
+
+    /// <summary>Null for a transaction.</summary>
+    private static MovementSide? OtherSide(MovementSide side) => side.Movement.Sides.Find(other => other != side);
 }

@@ -101,10 +101,21 @@ public static class AccountEndpoints
             return Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
         }
 
-        return await AddAsync(db, account, cancellationToken) ?? Results.NoContent();
+        // An import running at the same time could otherwise add transactions that the conversion does not see.
+        await using var transaction = await db.BeginExclusiveAsync(account.UserId, cancellationToken);
+        if (await AddAsync(db, account, cancellationToken) is { } conflict)
+        {
+            return conflict;
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return Results.NoContent();
     }
 
-    /// <summary>Saves a new account. Returns a problem if the user already has one with the same IBAN.</summary>
+    /// <summary>
+    /// Saves a new account and turns the existing transactions with its IBAN into transfers. Returns a problem if the
+    /// user already has an account with the same IBAN. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>.
+    /// </summary>
     public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
     {
         db.Accounts.Add(account);
@@ -117,6 +128,19 @@ public static class AccountEndpoints
             return Results.Problem("Es gibt schon ein Konto mit dieser IBAN.", statusCode: 409);
         }
 
+        var known = await db.MovementSides
+            .Where(side => side.Account.UserId == account.UserId
+                && side.CounterpartyIban == account.Iban
+                && side.Movement.Sides.Count == 1)
+            .Include(side => side.Account)
+            .Include(side => side.Movement)
+            .ToListAsync(cancellationToken);
+        foreach (var side in known)
+        {
+            side.Movement.Sides.Add(MovementSide.CreateUnknown(account, side));
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
         return null;
     }
 

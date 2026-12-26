@@ -9,6 +9,7 @@ namespace FinanceManager.Import;
 public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<MovementSide> sides)
 {
     private const int MaxPendingDays = 10;
+    private const int MaxTransferDays = 5;
 
     /// <summary>The rows not matched so far, in the order of the file.</summary>
     public List<StatementRow> Rows { get; } = [.. rows];
@@ -25,27 +26,40 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
     public void MatchKnown()
     {
         // Rows with the same status go first, so that a booked row does not take the pending one of two identical movements.
-        MatchEqual(row => (row.Pending, Key(row.Original)), side => (side.Pending, Key(side.Original)));
-        MatchEqual(row => Key(row.Original), side => Key(side.Original));
+        MatchEqual(row => (row.Pending, Key(row.Original)), side => (side.Pending, Key(side.Original!)));
+        MatchEqual(row => Key(row.Original), side => Key(side.Original!));
     }
 
     /// <summary>
     /// Step 2: the row is a later version of a pending movement, booked or still pending. The same counterparty name
     /// wins, then the nearest date.
     /// </summary>
-    public void MatchPending() => Match(Rows
+    public void MatchPending() =>
+        MatchSimilar(Sides.Where(side => side.Pending && side.Original is not null), MaxPendingDays, preferSameName: true);
+
+    /// <summary>
+    /// Step 3: the row is this account's side of a half-known transfer, which so far only the other account's statement
+    /// has shown. The nearest date wins.
+    /// </summary>
+    public void MatchTransfers() =>
+        MatchSimilar(Sides.Where(side => side.Original is null), MaxTransferDays, preferSameName: false);
+
+    private void MatchSimilar(IEnumerable<MovementSide> candidates, int maxDays, bool preferSameName) => Match(Rows
         .Join(
-            Sides.Where(side => side.Pending),
+            candidates,
             row => (row.Amount, row.CounterpartyIban),
             side => (side.Amount, side.CounterpartyIban),
             (row, side) => (Row: row, Side: side))
-        .Where(pair => DaysApart(pair) <= MaxPendingDays)
-        .OrderByDescending(pair => pair.Row.Counterparty == pair.Side.Counterparty)
+        .Where(pair => DaysApart(pair) <= maxDays)
+        .OrderByDescending(pair => preferSameName && pair.Row.Counterparty == pair.Side.Counterparty)
         .ThenBy(DaysApart));
 
     private void MatchEqual<TKey>(Func<StatementRow, TKey> rowKey, Func<MovementSide, TKey> sideKey) where TKey : notnull
     {
-        var unused = Sides.GroupBy(sideKey).ToDictionary(group => group.Key, group => new Queue<MovementSide>(group));
+        var unused = Sides
+            .Where(side => side.Original is not null)
+            .GroupBy(sideKey)
+            .ToDictionary(group => group.Key, group => new Queue<MovementSide>(group));
         Match([.. Rows
             .Where(row => unused.TryGetValue(rowKey(row), out var equal) && equal.Count > 0)
             .Select(row => (row, unused[rowKey(row)].Dequeue()))]);

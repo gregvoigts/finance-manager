@@ -10,6 +10,7 @@ interface Summary {
   alreadyKnown: number
   newlyBooked: number
   skippedPending: number
+  transfers: number
   droppedPending: { bookingDate: string; counterparty: string; purpose: string; amount: number }[]
 }
 
@@ -105,6 +106,7 @@ export function ImportPage() {
       {summary && (
         <Alert color="green" title={`Import für ${summary.accountName} abgeschlossen`} role="status" maw={480}>
           <Text size="sm">Neue Umsätze: {summary.new}</Text>
+          <Text size="sm">Umbuchungen: {summary.transfers}</Text>
           <Text size="sm">Bereits bekannt: {summary.alreadyKnown}</Text>
           <Text size="sm">Neu gebucht: {summary.newlyBooked}</Text>
           <Text size="sm">Übersprungene Vormerkungen: {summary.skippedPending}</Text>

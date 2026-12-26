@@ -1,0 +1,423 @@
+using System.Net.Http.Json;
+using static FinanceManager.Tests.TestStatement;
+
+namespace FinanceManager.Tests;
+
+/// <summary>Transfers between the accounts "Giro" and "Sparen".</summary>
+public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
+{
+    private const string Pending = "Vorgemerkt";
+    private const string Booked = "Gebucht";
+    private const string Savings = "DE75512108001245126199";
+
+    private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
+
+    private record Dropped(string Purpose);
+
+    private record Summary(
+        int New, int AlreadyKnown, int NewlyBooked, int SkippedPending, int Transfers, Dropped[] DroppedPending)
+    {
+        public (int New, int Known, int Booked, int Skipped, int Transfers, int Dropped) Counts =>
+            (New, AlreadyKnown, NewlyBooked, SkippedPending, Transfers, DroppedPending.Length);
+    }
+
+    private record Account(int Id, string Name, decimal Balance, decimal ProjectedBalance);
+
+    private record Overview(Account[] Accounts, decimal Total, decimal ProjectedTotal);
+
+    private record Entry(
+        int Id, string AccountName, string? TransferAccountName, DateOnly BookingDate, DateOnly ValueDate,
+        string Counterparty, string Purpose, decimal Amount, bool Pending);
+
+    private record EntryList(Entry[] Transactions, int Total);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Either_side_first_then_the_other_then_both_again_leaves_one_transfer(bool senderFirst)
+    {
+        var client = await CreateAccountsAsync();
+        var sender = Giro(ToSavings("10.12.26", "Sparrate"));
+        var recipient = Sparen(FromGiro("11.12.26", "Eingang Sparrate"));
+        var (first, second) = senderFirst ? (sender, recipient) : (recipient, sender);
+
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, first)).Counts);
+        var id = (await ListAsync(client)).Single().Id;
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, second)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, first)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, second)).Counts);
+
+        Assert.Equal(id, (await ListAsync(client)).Single().Id);
+        Assert.Equal(
+            ("Giro", "Sparen", new DateOnly(2026, 12, 10), "Sparrate", -100m),
+            Describe(await SideAsync(client, "Giro")));
+        Assert.Equal(
+            ("Sparen", "Giro", new DateOnly(2026, 12, 11), "Eingang Sparrate", 100m),
+            Describe(await SideAsync(client, "Sparen")));
+
+        static (string, string?, DateOnly, string, decimal) Describe(Entry entry) =>
+            (entry.AccountName, entry.TransferAccountName, entry.BookingDate, entry.Purpose, entry.Amount);
+    }
+
+    [Fact]
+    public async Task Half_known_transfer_counts_toward_both_accounts_and_follows_the_known_side()
+    {
+        var client = await CreateAccountsAsync();
+
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "alt", Pending)));
+        await AssertStateAsync(client, giro: ("2026-12-10", true), savings: ("2026-12-10", true));
+        await ImportAsync(client, Giro(ToSavings("11.12.26", "neu", Pending)));
+        await AssertStateAsync(client, giro: ("2026-12-11", true), savings: ("2026-12-11", true));
+        Assert.Equal("neu", (await SideAsync(client, "Sparen")).Purpose);
+        // The unknown side was never in a statement of its account, so a statement without it does not drop it.
+        Assert.Equal((0, 0, 0, 0, 0, 0), (await ImportAsync(client, Sparen())).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-11", true), savings: ("2026-12-11", true));
+
+        Assert.Equal((0, 0, 1, 0, 0, 0), (await ImportAsync(client, Giro(ToSavings("14.12.26")))).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-14", false), savings: ("2026-12-14", false));
+
+        // The same row with only the status changed is matched in step 1 and mirrored as well.
+        await ImportAsync(client, Giro(ToSavings("14.12.26"), ToSavings("20.12.26", status: Pending)));
+        await ImportAsync(client, Giro(ToSavings("14.12.26"), ToSavings("20.12.26")));
+        Assert.All(await SidesAsync(client, "Sparen"), side => Assert.False(side.Pending));
+        Assert.Equal(200, (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Balance);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sides_are_booked_independently_and_repeated_imports_change_nothing(bool pendingFirst)
+    {
+        var client = await CreateAccountsAsync();
+        var pending = Giro(ToSavings("10.12.26", "angekündigt", Pending));
+        var booked = Sparen(FromGiro("12.12.26", "Eingang"));
+        foreach (var file in pendingFirst ? new[] { pending, booked } : [booked, pending])
+        {
+            Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, file)).Counts);
+        }
+
+        for (var repetition = 0; repetition < 2; repetition++)
+        {
+            await AssertStateAsync(client, giro: ("2026-12-10", true), savings: ("2026-12-12", false));
+            Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, pending)).Counts);
+            Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
+        }
+
+        // More than five days from the other side, which no longer matters once the transfer is complete.
+        var final = Giro(ToSavings("19.12.26", "gebucht"));
+        Assert.Equal((0, 0, 1, 0, 0, 0), (await ImportAsync(client, final)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, final)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-19", false), savings: ("2026-12-12", false));
+        Assert.Equal("Eingang", (await SideAsync(client, "Sparen")).Purpose);
+    }
+
+    [Theory]
+    [InlineData("05.12.26", 1)]
+    [InlineData("04.12.26", 2)]
+    [InlineData("15.12.26", 1)]
+    [InlineData("16.12.26", 2)]
+    public async Task Sides_may_be_booked_at_most_five_days_apart(string date, int transfers)
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26")));
+
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(FromGiro(date)))).Counts);
+
+        Assert.Equal(transfers, (await ListAsync(client)).Length);
+    }
+
+    [Fact]
+    public async Task Only_a_row_with_the_same_amount_and_opposite_direction_completes_a_transfer()
+    {
+        var client = await CreateAccountsAsync();
+        await CreateAccountAsync(client, "Drittes", "DE12500105170648489890");
+        await ImportAsync(client, Giro(ToSavings("10.12.26")));
+
+        var others = Sparen(
+            FromGiro("10.12.26", amount: "100,01"),
+            Row("10.12.26", Booked, "E", "E", "zurück", "Ausgang", "-100", iban: Iban),
+            Row("10.12.26", Booked, "E", "E", "Drittes", "Eingang", "100", iban: "DE12500105170648489890"));
+
+        Assert.Equal((0, 0, 0, 0, 3, 0), (await ImportAsync(client, others)).Counts);
+        Assert.Equal(4, (await ListAsync(client)).Length);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Of_two_equal_transfers_the_nearest_is_completed_at_each_stage(bool together)
+    {
+        var client = await CreateAccountsAsync();
+        var sender = Giro(ToSavings("10.12.26", "erster"), ToSavings("13.12.26", "zweiter"));
+        await ImportAsync(client, sender);
+        var ids = (await ListAsync(client)).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+
+        var first = FromGiro("11.12.26", "zu erster");
+        var second = FromGiro("14.12.26", "zu zweiter");
+        byte[][] files = together ? [Sparen(first, second)] : [Sparen(second), Sparen(second, first)];
+        foreach (var file in files)
+        {
+            await ImportAsync(client, file);
+            Assert.Equal(0, (await ImportAsync(client, file)).Transfers);
+            Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, sender)).Counts);
+            Assert.Equal(2, (await ListAsync(client)).Length);
+        }
+
+        var completed = (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Assert.Equal(ids.ToDictionary(entry => "zu " + entry.Key, entry => entry.Value), completed);
+        Assert.Equal([-200m, 200m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
+    }
+
+    [Fact]
+    public async Task Dropped_side_deletes_the_transfer_only_if_the_other_side_is_unknown()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "allein", Pending)));
+        var alone = await ImportAsync(client, Giro());
+        Assert.Equal("allein", Assert.Single(alone.DroppedPending).Purpose);
+        Assert.Empty(await ListAsync(client));
+
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Vormerkung", Pending)));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26", "Eingang")));
+        // The transfer itself stays, so nothing is reported as deleted.
+        Assert.Equal((0, 0, 0, 0, 0, 0), (await ImportAsync(client, Giro())).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-12", false), savings: ("2026-12-12", false));
+        Assert.Equal("Eingang", (await SideAsync(client, "Giro")).Purpose);
+
+        // The side is unknown again: it can be completed anew.
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Giro(ToSavings("13.12.26")))).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-13", false), savings: ("2026-12-12", false));
+    }
+
+    [Fact]
+    public async Task Side_dropped_from_a_transfer_of_two_pending_sides_follows_the_other_side()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", status: Pending)));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26", status: Pending)));
+        await ImportAsync(client, Giro());
+        await AssertStateAsync(client, giro: ("2026-12-12", true), savings: ("2026-12-12", true));
+
+        await ImportAsync(client, Sparen(FromGiro("13.12.26")));
+        await AssertStateAsync(client, giro: ("2026-12-13", false), savings: ("2026-12-13", false));
+    }
+
+    [Fact]
+    public async Task Row_too_late_for_its_pending_side_still_completes_the_transfer_of_the_other_side()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("07.12.26", status: Pending)));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26", status: Pending)));
+        await ImportAsync(client, Sparen(FromGiro("14.12.26")));
+
+        // 10 days is the limit for replacing the announcement; 5 days that for the recipient's booking.
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Giro(ToSavings("18.12.26")))).Counts);
+        await AssertStateAsync(client, giro: ("2026-12-18", false), savings: ("2026-12-14", false));
+    }
+
+    [Fact]
+    public async Task Old_statement_completes_transfers_only_with_booked_rows()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"));
+        await ImportAsync(client, Giro(ToSavings("10.12.26"), ToSavings("14.12.26", amount: "-50")));
+
+        var old = Sparen(FromGiro("11.12.26", status: Pending), FromGiro("15.12.26", amount: "50"));
+        Assert.Equal((0, 0, 0, 1, 1, 0), (await ImportAsync(client, old)).Counts);
+
+        Assert.Equal(
+            [(new DateOnly(2026, 12, 15), 50m, false), (new DateOnly(2026, 12, 10), 100m, false)],
+            (await SidesAsync(client, "Sparen")).Select(side => (side.BookingDate, side.Amount, side.Pending)));
+        Assert.Equal(2, (await ListAsync(client)).Length);
+    }
+
+    [Fact]
+    public async Task Row_with_the_statements_own_iban_is_a_transaction()
+    {
+        var client = await CreateAccountsAsync();
+
+        var file = Giro(Row("10.12.26", Booked, "E", "E", "Zinsen", "Eingang", "1", iban: Iban));
+        Assert.Equal((1, 0, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
+
+        Assert.Null((await ListAsync(client)).Single().TransferAccountName);
+    }
+
+    [Fact]
+    public async Task Creating_an_account_by_hand_converts_its_old_transactions()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Giro", Iban);
+        var giro = Giro(ToSavings("10.12.26"), ToSavings("14.12.26", status: Pending), Out("10.12.26", "Kino", "-9"));
+        Assert.Equal((3, 0, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+        var stranger = await app.LogInAsNewUserAsync();
+        await ImportAsync(stranger, giro);
+
+        await CreateAccountAsync(client, "Bargeld", null);
+        Assert.All(await ListAsync(client), entry => Assert.Null(entry.TransferAccountName));
+        await CreateAccountAsync(client, "Sparen", "de75 5121 0800 1245 1261 99");
+
+        var savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen");
+        Assert.Equal((100, 200), (savings.Balance, savings.ProjectedBalance));
+        Assert.Equal(3, (await ListAsync(client)).Length);
+        Assert.All(await ListAsync(stranger), entry => Assert.Null(entry.TransferAccountName));
+
+        // The converted transfers behave like imported ones.
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(FromGiro("11.12.26")))).Counts);
+        Assert.Equal((0, 3, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+        Assert.Equal(3, (await ListAsync(client)).Length);
+    }
+
+    [Fact]
+    public async Task Creating_an_account_during_import_converts_before_its_rows_are_matched()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26")), "Giro");
+
+        var summary = await ImportAsync(client, Sparen(FromGiro("11.12.26"), FromGiro("30.12.26")), "Sparen");
+
+        Assert.Equal((0, 0, 0, 0, 2, 0), summary.Counts);
+        Assert.Equal(2, (await ListAsync(client)).Length);
+        Assert.Equal(
+            [new DateOnly(2026, 12, 30), new DateOnly(2026, 12, 10)],
+            (await SidesAsync(client, "Giro")).Select(side => side.BookingDate));
+    }
+
+    [Fact]
+    public async Task Account_created_by_hand_during_an_import_misses_no_transaction()
+    {
+        // Repeated, because the outcome depends on which request comes first.
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var client = await app.LogInAsNewUserAsync();
+            await CreateAccountAsync(client, "Giro", Iban);
+
+            await Task.WhenAll(
+                ImportAsync(client, Giro(ToSavings("10.12.26"))),
+                CreateAccountAsync(client, "Sparen", Savings));
+
+            Assert.Equal("Sparen", (await ListAsync(client)).Single().TransferAccountName);
+        }
+    }
+
+    [Fact]
+    public async Task List_finds_a_transfer_through_either_side_and_shows_it_once()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Rate", Pending)));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26", "Eingang")));
+        var giro = new DateOnly(2026, 12, 10);
+        var savings = new DateOnly(2026, 12, 12);
+
+        Assert.Equal((giro, -100), await FindAsync(""));
+        Assert.Equal((giro, -100), await FindAsync("?search=rate"));
+        Assert.Equal((giro, -100), await FindAsync("?search=eingang"));
+        Assert.Equal((giro, -100), await FindAsync("?search=sparen"));
+        Assert.Equal((giro, -100), await FindAsync("?pending=true"));
+        Assert.Equal((giro, -100), await FindAsync("?to=2026-12-11"));
+        // Only the recipient's side is in the period, so that one is shown.
+        Assert.Equal((savings, 100), await FindAsync("?from=2026-12-11"));
+        Assert.Equal((savings, 100), await FindAsync("?from=2026-12-11&search=rate"));
+        Assert.Empty(await ListAsync(client, "?from=2026-12-13"));
+        Assert.Empty(await ListAsync(client, "?search=kino"));
+
+        Assert.Equal((savings, 100), Describe(await SidesAsync(client, "Sparen")));
+        Assert.Empty(await SidesAsync(client, "Sparen", "&pending=true"));
+        Assert.Empty(await SidesAsync(client, "Sparen", "&to=2026-12-11"));
+
+        async Task<(DateOnly, decimal)> FindAsync(string query) => Describe(await ListAsync(client, query));
+
+        static (DateOnly, decimal) Describe(Entry[] entries) => (entries.Single().BookingDate, entries.Single().Amount);
+    }
+
+    [Fact]
+    public async Task Summary_counts_every_row_once()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(
+            ToSavings("10.12.26"), Out("10.12.26", "Kino", "-9", status: Pending), Out("10.12.26", "Hotel", "-50")));
+
+        var summary = await ImportAsync(client, Giro(
+            ToSavings("10.12.26"), Out("11.12.26", "Kino", "-9"), Out("10.12.26", "Hotel", "-50"),
+            ToSavings("20.12.26"), Out("20.12.26", "Bäckerei", "-2")));
+
+        Assert.Equal((1, 2, 1, 0, 1, 0), summary.Counts);
+    }
+
+    /// <summary>Checks the only transfer of 100 from "Giro" to "Sparen": each side's date and status, and all balances.</summary>
+    private async Task AssertStateAsync(HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
+    {
+        Assert.Single(await ListAsync(client));
+        var (giroSide, savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
+        Assert.Equal((DateOnly.Parse(giro.Date), -100, giro.Pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
+        Assert.Equal((giroSide.BookingDate, savingsSide.BookingDate), (giroSide.ValueDate, savingsSide.ValueDate));
+        Assert.Equal(
+            (DateOnly.Parse(savings.Date), 100, savings.Pending),
+            (savingsSide.BookingDate, savingsSide.Amount, savingsSide.Pending));
+
+        var overview = await GetOverviewAsync(client);
+        var (giroBalance, savingsBalance) = (giro.Pending ? 0 : -100, savings.Pending ? 0 : 100);
+        Assert.Equal([(giroBalance, -100), (savingsBalance, 100)], overview.Accounts.Select(a => (a.Balance, a.ProjectedBalance)));
+        Assert.Equal((giroBalance + savingsBalance, 0), (overview.Total, overview.ProjectedTotal));
+    }
+
+    private static string ToSavings(string date, string purpose = "Sparen", string status = Booked, string amount = "-100") =>
+        Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Ausgang", amount, iban: Savings);
+
+    private static string FromGiro(string date, string purpose = "Sparen", string status = Booked, string amount = "100") =>
+        Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Eingang", amount, iban: Iban);
+
+    /// <summary>The balance of 0 is older than the rows, so that all of them change the account's balance.</summary>
+    private static byte[] Giro(params string[] rows) =>
+        CreateForPeriod("01.12.2026 - 31.12.2026", Iban, "01.12.2026", "0", rows);
+
+    private static byte[] Sparen(params string[] rows) =>
+        CreateForPeriod("01.12.2026 - 31.12.2026", Savings, "01.12.2026", "0", rows);
+
+    private async Task<HttpClient> CreateAccountsAsync()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Giro", Iban);
+        await CreateAccountAsync(client, "Sparen", Savings);
+        return client;
+    }
+
+    private async Task CreateAccountAsync(HttpClient client, string name, string? iban) =>
+        (await client.PostAsJsonAsync(
+            "/api/accounts", new { Name = name, Iban = iban, Balance = 0, BalanceDate = "2026-01-01" }, _cancellationToken))
+        .EnsureSuccessStatusCode();
+
+    /// <summary>An unknown account is created with the given name.</summary>
+    private async Task<Summary> ImportAsync(HttpClient client, byte[] file, string accountName = "Neu")
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new ByteArrayContent(file), "file", "umsaetze.csv" },
+            { new StringContent(accountName), "accountName" },
+        };
+        var response = await client.PostAsync("/api/import", form, _cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<Summary>(_cancellationToken))!;
+    }
+
+    private async Task<Overview> GetOverviewAsync(HttpClient client, string query = "") =>
+        (await client.GetFromJsonAsync<Overview>("/api/accounts" + query, _cancellationToken))!;
+
+    /// <summary>Also checks that every entry is listed once and that the total agrees.</summary>
+    private async Task<Entry[]> ListAsync(HttpClient client, string query = "")
+    {
+        var list = (await client.GetFromJsonAsync<EntryList>("/api/transactions" + query, _cancellationToken))!;
+        Assert.Equal(list.Total, list.Transactions.DistinctBy(entry => entry.Id).Count());
+        Assert.Equal(list.Total, list.Transactions.Length);
+        return list.Transactions;
+    }
+
+    private async Task<Entry[]> SidesAsync(HttpClient client, string accountName, string query = "")
+    {
+        var id = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == accountName).Id;
+        return await ListAsync(client, $"?accountId={id}{query}");
+    }
+
+    private async Task<Entry> SideAsync(HttpClient client, string accountName) =>
+        (await SidesAsync(client, accountName)).Single();
+}
