@@ -97,7 +97,8 @@ public static class ImportEndpoints
         // An old statement could bring back movements that have since been booked or dropped.
         var isOld = statement.BalanceDate < account.NewestStatementDate;
         var skippedPending = isOld ? matcher.Rows.RemoveAll(row => row.Pending) : 0;
-        matcher.MatchPending();
+        // Nor can it contain a movement that was announced only after its balance date.
+        matcher.MatchPending(isOld ? statement.BalanceDate : DateOnly.MaxValue);
 
         List<MovementSide> FindMissing() => isOld ? [] : matcher.Sides.FindAll(side =>
             side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);

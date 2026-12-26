@@ -205,6 +205,26 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     [Fact]
+    public async Task Late_imported_old_statement_books_only_movements_that_were_pending_by_its_balance_date()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await ImportAsync(client, Create(
+            "20.12.2026", "100",
+            Out("15.12.26", "Hotel", "-50", "angekündigt", Pending),
+            Out("16.12.26", "Kino", "-9", "neuer Einkauf", Pending)));
+
+        // The bank cannot have booked a purchase by December 15 that was made after that day.
+        var old = Create(
+            "15.12.2026", "120", Out("14.12.26", "Hotel", "-50", "gebucht"), Out("14.12.26", "Kino", "-9", "alter Einkauf"));
+        Assert.Equal((1, 0, 1, 0, 0), (await ImportAsync(client, old)).Counts);
+        Assert.Equal((0, 2, 0, 0, 0), (await ImportAsync(client, old)).Counts);
+
+        Assert.Equal(
+            [("alter Einkauf", false), ("gebucht", false), ("neuer Einkauf", true)],
+            (await ListAsync(client)).Select(m => (m.Purpose, m.Pending)).Order());
+    }
+
+    [Fact]
     public async Task Balance_entered_by_hand_and_second_export_of_the_same_day_do_not_make_a_statement_old()
     {
         var client = await app.LogInAsNewUserAsync();

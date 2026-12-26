@@ -32,10 +32,12 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
 
     /// <summary>
     /// Step 2: the row is a later version of a pending movement, booked or still pending. The same counterparty name
-    /// wins, then the nearest date.
+    /// wins, then the nearest date. Movements after <paramref name="lastDay"/> are ignored.
     /// </summary>
-    public void MatchPending() =>
-        MatchSimilar(Sides.Where(side => side.Pending && side.Original is not null), MaxPendingDays, preferSameName: true);
+    public void MatchPending(DateOnly lastDay) => MatchSimilar(
+        Sides.Where(side => side.Pending && side.Original is not null && side.BookingDate <= lastDay),
+        MaxPendingDays,
+        preferSameName: true);
 
     /// <summary>
     /// Step 3: the row is this account's side of a half-known transfer, which so far only the other account's statement
