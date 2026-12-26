@@ -39,7 +39,7 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
 
     /// <summary>
     /// Step 3: the row is this account's side of a half-known transfer, which so far only the other account's statement
-    /// has shown. The nearest date wins.
+    /// has shown, or a transaction left over from one whose other account was deleted. The nearest date wins.
     /// </summary>
     public void MatchTransfers() =>
         MatchSimilar(Sides.Where(side => side.Original is null), MaxTransferDays, preferSameName: false);

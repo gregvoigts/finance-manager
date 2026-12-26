@@ -1,13 +1,15 @@
 import { Alert, Button, Group, Loader, Modal, NumberInput, Stack, Table, Text, TextInput, Title } from '@mantine/core'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { formatDate, formatIban, formatMoney, useOverview, type Account } from './accounts'
 import { api } from './api'
+import { BalanceGapWarning } from './BalanceGapWarning'
 
 type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Account }
 
 export function AccountsPage() {
   const { overview, error, reload } = useOverview()
   const [action, setAction] = useState<Action>()
+  const [deleting, setDeleting] = useState<Account>()
 
   return (
     <Stack>
@@ -18,8 +20,11 @@ export function AccountsPage() {
       {error && <Alert color="red">{error}</Alert>}
       {!overview && !error && <Loader aria-label="Wird geladen" />}
       {overview?.accounts.length === 0 && <Text>Du hast noch keine Konten.</Text>}
+      {overview?.accounts.map((account) => (
+        <BalanceGapWarning key={account.id} accountName={account.name} gaps={account.balanceGaps} />
+      ))}
       {overview && overview.accounts.length > 0 && (
-        <Table.ScrollContainer minWidth={720}>
+        <Table.ScrollContainer minWidth={820}>
           <Table>
             <Table.Thead>
               <Table.Tr>
@@ -45,6 +50,9 @@ export function AccountsPage() {
                       <Button size="xs" variant="default" onClick={() => setAction({ kind: 'balance', account })}>
                         Kontostand melden
                       </Button>
+                      <Button size="xs" variant="outline" color="red" onClick={() => setDeleting(account)}>
+                        Löschen
+                      </Button>
                     </Group>
                   </Table.Td>
                 </Table.Tr>
@@ -54,7 +62,64 @@ export function AccountsPage() {
         </Table.ScrollContainer>
       )}
       {action && <ActionModal action={action} onClose={() => setAction(undefined)} onSaved={reload} />}
+      {deleting && <DeleteModal account={deleting} onClose={() => setDeleting(undefined)} onDeleted={reload} />}
     </Stack>
+  )
+}
+
+function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClose: () => void; onDeleted: () => Promise<void> }) {
+  const [counts, setCounts] = useState<{ transactions: number; transfers: number }>()
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    api<{ transactions: number; transfers: number }>(`/accounts/${account.id}/deletion`)
+      .then(setCounts)
+      .catch((e: Error) => setError(e.message))
+  }, [account.id])
+
+  async function confirm() {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api(`/accounts/${account.id}`, 'DELETE')
+      await onDeleted()
+      onClose()
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal opened onClose={onClose} title={`Konto „${account.name}“ löschen?`} closeButtonProps={{ 'aria-label': 'Schließen' }}>
+      <Stack>
+        {!counts && !error && <Loader aria-label="Wird geladen" />}
+        {counts && (
+          <>
+            <Text>
+              {counts.transactions === 1 ? '1 Umsatz wird' : `${counts.transactions} Umsätze werden`} gelöscht.
+            </Text>
+            <Text>
+              {counts.transfers === 1
+                ? '1 Umbuchung wird zu einem Umsatz ohne Kategorie auf dem anderen Konto.'
+                : `${counts.transfers} Umbuchungen werden zu Umsätzen ohne Kategorie auf dem jeweils anderen Konto.`}{' '}
+              Die Kontostände der anderen Konten ändern sich nicht.
+            </Text>
+            <Text>Auch die gemeldeten Kontostände werden gelöscht. Das lässt sich nicht rückgängig machen.</Text>
+          </>
+        )}
+        {error && <Alert color="red">{error}</Alert>}
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Abbrechen
+          </Button>
+          <Button color="red" onClick={confirm} loading={busy} disabled={!counts}>
+            Konto löschen
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
   )
 }
 

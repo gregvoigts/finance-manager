@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 
+/** Two consecutive reported balances that do not match the booked movements between them. */
+export interface BalanceGap {
+  from: string
+  to: string
+  /** Positive if incoming money is missing, negative if outgoing money is. */
+  difference: number
+}
+
 export interface Account {
   id: number
   name: string
@@ -12,6 +20,7 @@ export interface Account {
   projectedBalance: number
   reportedBalance: number
   reportedDate: string
+  balanceGaps: BalanceGap[]
 }
 
 interface Overview {

@@ -64,7 +64,8 @@ public class MovementSide
 
     /// <summary>
     /// All columns of the statement row exactly as in the file, because later imports are matched against them. Null for
-    /// the unknown side of a half-known transfer: no statement of this account has shown the movement yet.
+    /// the unknown side of a half-known transfer: no statement of this account has shown the movement yet. It stays null
+    /// when the other account is deleted, so a transaction can also have none.
     /// </summary>
     public string[]? Original { get; set; }
 
