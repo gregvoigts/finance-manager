@@ -38,6 +38,7 @@ var api = app.MapGroup("/api");
 api.MapHealth();
 api.MapAuth();
 api.MapAiSettings();
+api.MapAiCategorization();
 api.MapAccounts();
 api.MapCategories();
 api.MapImport();

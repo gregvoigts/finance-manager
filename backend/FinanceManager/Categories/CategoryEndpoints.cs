@@ -90,7 +90,8 @@ public static class CategoryEndpoints
             .ExecuteUpdateAsync(
                 movement => movement
                     .SetProperty(m => m.CategoryId, (int?)null)
-                    .SetProperty(m => m.CategorizedBy, (Categorizer?)null),
+                    .SetProperty(m => m.CategorizedBy, (Categorizer?)null)
+                    .SetProperty(m => m.Confidence, (int?)null),
                 cancellationToken);
         await db.Categories
             .Where(c => c.ParentId == id)

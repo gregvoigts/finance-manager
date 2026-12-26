@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FinanceManager.Accounts;
+using FinanceManager.Ai;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -23,7 +24,8 @@ public static class ImportEndpoints
     /// saved and the answer contains the IBAN, so that the user can be asked for a name.
     /// </summary>
     private static async Task<IResult> ImportAsync(
-        IFormFile? file, [FromForm] string? accountName, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+        IFormFile? file, [FromForm] string? accountName, ClaimsPrincipal user, AppDbContext db, CategorizationRunner categorization,
+        CancellationToken cancellationToken)
     {
         if (file is null)
         {
@@ -71,6 +73,7 @@ public static class ImportEndpoints
             db, userId, account.Id, statement.BalanceDate, statement.Balance, cancellationToken);
         var summary = await SaveRowsAsync(db, account, statement, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        categorization.Start(userId);
         return Results.Ok(summary);
     }
 

@@ -2,6 +2,7 @@ import { Alert, Badge, Button, Checkbox, Group, Loader, Paper, Select, Stack, Ta
 import { useDebouncedValue } from '@mantine/hooks'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { formatDate, formatMoney, useOverview } from './accounts'
+import { AiCategorization } from './AiCategorization'
 import { api } from './api'
 import { categoryOptions, useCategories } from './categories'
 
@@ -19,6 +20,10 @@ interface Transaction {
   pending: boolean
   /** Always null for a transfer. */
   categoryId: number | null
+  /** In percent. Null unless the AI set the category. */
+  confidence: number | null
+  /** The confidence is below the user's threshold. */
+  uncertain: boolean
 }
 
 interface TransactionList {
@@ -40,6 +45,8 @@ export function TransactionsPage() {
     pending: '',
     categoryId: '',
     uncategorized: '',
+    ai: '',
+    uncertain: '',
   })
   const { categories, error: categoriesError } = useCategories()
   const options = useMemo(() => categoryOptions(categories ?? []), [categories])
@@ -105,6 +112,7 @@ export function TransactionsPage() {
   return (
     <Stack>
       <Title order={2}>Umsätze</Title>
+      <AiCategorization onFinished={reload} />
       <Group align="flex-end">
         <TextInput
           label="Suche"
@@ -152,6 +160,18 @@ export function TransactionsPage() {
           label="Nur vorgemerkte"
           checked={filter.pending !== ''}
           onChange={(event) => changeFilter({ pending: event.currentTarget.checked ? 'true' : '' })}
+          mb={8}
+        />
+        <Checkbox
+          label="Nur von der KI zugeordnete"
+          checked={filter.ai !== ''}
+          onChange={(event) => changeFilter({ ai: event.currentTarget.checked ? 'true' : '' })}
+          mb={8}
+        />
+        <Checkbox
+          label="Nur unsichere"
+          checked={filter.uncertain !== ''}
+          onChange={(event) => changeFilter({ uncertain: event.currentTarget.checked ? 'true' : '' })}
           mb={8}
         />
       </Group>
@@ -217,6 +237,16 @@ export function TransactionsPage() {
                           onSaved={reload}
                           onError={setError}
                         />
+                      )}
+                      {transaction.confidence !== null && (
+                        <Badge color="grape" variant="light" size="sm" mt={4}>
+                          KI, {transaction.confidence} %
+                        </Badge>
+                      )}
+                      {transaction.uncertain && (
+                        <Badge color="orange" variant="light" size="sm" mt={4} ml="xs">
+                          unsicher
+                        </Badge>
                       )}
                     </Table.Td>
                     <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>

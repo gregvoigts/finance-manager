@@ -10,7 +10,10 @@ public static class AiSettingsEndpoints
     private record Input(
         string? Url, string? Model, string? ApiKey, int ConfidenceThreshold = AiSettings.DefaultConfidenceThreshold);
 
-    public static void AddAi(this IServiceCollection services) =>
+    public static void AddAi(this IServiceCollection services)
+    {
+        services.AddSingleton<CategorizationRunner>();
+        services.AddHostedService(provider => provider.GetRequiredService<CategorizationRunner>());
         // Long enough for a local server to load a large model first.
         services.AddHttpClient<ChatCompletionsClient>(client => client.Timeout = TimeSpan.FromMinutes(2))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -19,6 +22,7 @@ public static class AiSettingsEndpoints
                 AllowAutoRedirect = false,
                 ConnectTimeout = TimeSpan.FromSeconds(10),
             });
+    }
 
     public static void MapAiSettings(this IEndpointRouteBuilder api)
     {
