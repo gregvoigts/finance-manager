@@ -1,0 +1,5 @@
+# Real bank statements must never enter the repository
+*.csv
+!**/Fixtures/*.csv
+
+.claude/worktrees/
