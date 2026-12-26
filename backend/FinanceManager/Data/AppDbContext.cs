@@ -8,6 +8,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<User> Users => Set<User>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<ReportedBalance> ReportedBalances => Set<ReportedBalance>();
+    public DbSet<Movement> Movements => Set<Movement>();
+    public DbSet<MovementSide> MovementSides => Set<MovementSide>();
 
     /// <summary>The session signing keys, kept here so that sessions survive replacing the app container.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();

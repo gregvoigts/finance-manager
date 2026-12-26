@@ -1,0 +1,111 @@
+using System.Globalization;
+using System.Text;
+using FinanceManager.Import;
+using static FinanceManager.Tests.TestStatement;
+
+namespace FinanceManager.Tests;
+
+public class StatementParserTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Statement_is_read_with_and_without_bom(bool bom)
+    {
+        var file = Create(
+            "22.12.2026",
+            "-1.200,55",
+            Out("21.12.26", "Bäckerei \"Korn; Mehl\"", "-27", "Brot\nund Brötchen"),
+            In("01.12.26", "Beispiel GmbH", "2.500,5", status: "Vorgemerkt"));
+
+        var statement = StatementParser.Parse(bom ? [.. Encoding.UTF8.Preamble, .. file] : file);
+
+        Assert.Equal(Iban, statement.Iban);
+        Assert.Equal((new DateOnly(2026, 9, 1), new DateOnly(2026, 12, 22)), (statement.From, statement.To));
+        Assert.Equal((new DateOnly(2026, 12, 22), -1200.55m), (statement.BalanceDate, statement.Balance));
+        Assert.Collection(
+            statement.Rows,
+            row =>
+            {
+                Assert.Equal((6, new DateOnly(2026, 12, 21), -27m), (row.Line, row.BookingDate, row.Amount));
+                Assert.Equal(("Bäckerei \"Korn; Mehl\"", "Brot\nund Brötchen"), (row.Counterparty, row.Purpose));
+                Assert.False(row.Pending);
+                Assert.Equal(
+                    ["21.12.26", "21.12.26", "Gebucht", "Erika Beispiel", "Bäckerei \"Korn; Mehl\"", "Brot\nund Brötchen",
+                        "Ausgang", "DE89370400440532013000", "-27", "", "", ""],
+                    row.Original);
+            },
+            row =>
+            {
+                Assert.Equal((8, "Beispiel GmbH", 2500.5m), (row.Line, row.Counterparty, row.Amount));
+                Assert.True(row.Pending);
+            });
+    }
+
+    [Theory]
+    [InlineData("1.234.567,89", "1234567.89")]
+    [InlineData("1234,5", "1234.5")]
+    [InlineData("1.234", "1234")]
+    [InlineData("0,00", "0")]
+    public void German_amounts_are_read(string amount, string expected)
+    {
+        var statement = StatementParser.Parse(Create("22.12.2026", "0", In("21.12.26", "X", amount)));
+
+        Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), statement.Rows.Single().Amount);
+    }
+
+    [Theory]
+    [InlineData("Eingang", "-1,00", "Umsatztyp")]
+    [InlineData("Ausgang", "1,00", "Umsatztyp")]
+    [InlineData("Umbuchung", "1,00", "Umsatztyp")]
+    [InlineData("Eingang", "1.23,00", "Betrag")]
+    [InlineData("Eingang", "1,234", "Betrag")]
+    [InlineData("Eingang", "1.00", "Betrag")]
+    [InlineData("Eingang", "", "Betrag")]
+    [InlineData("Eingang", "1234567890123", "Betrag")]
+    [InlineData("Eingang", "1,00", "Buchungsdatum", "31.11.26")]
+    [InlineData("Eingang", "1,00", "Buchungsdatum", "01.12.2026")]
+    [InlineData("Eingang", "1,00", "Status", "01.12.26", "Storniert")]
+    public void Invalid_row_is_named_with_its_line(
+        string type, string amount, string reason, string date = "01.12.26", string status = "Gebucht")
+    {
+        var file = Create("22.12.2026", "0", Out("21.12.26", "X", "-1"), Row(date, status, "A", "B", "C", type, amount));
+
+        var error = Assert.Throws<InvalidStatementException>(() => StatementParser.Parse(file));
+
+        Assert.StartsWith("Zeile 7: ", error.Message);
+        Assert.Contains(reason, error.Message);
+    }
+
+    [Theory]
+    [InlineData(1, "\"Girokonto\";\"DE02\"")]
+    [InlineData(2, "\"Zeitraum:\";\"01.09.26 - 22.12.26\"")]
+    [InlineData(2, "\"Zeitraum:\";\"23.12.2026 - 22.12.2026\"")]
+    [InlineData(3, "\"Kontostand vom 22.12.26:\";\"1,00 €\"")]
+    [InlineData(3, "\"Kontostand vom 22.12.2026:\";\"viel €\"")]
+    [InlineData(3, "\"Kontostand vom 22.12.2999:\";\"1,00 €\"")]
+    [InlineData(4, "\"x\"")]
+    [InlineData(5, "\"Buchungsdatum\";\"Betrag (€)\"")]
+    [InlineData(6, "\"21.12.26\";\"21.12.26\"")]
+    [InlineData(6, "\"21.12.26\"x")]
+    [InlineData(6, "\"21.12.26")]
+    public void Invalid_structure_is_named_with_its_line(int line, string replacement)
+    {
+        var lines = Encoding.UTF8.GetString(Create("22.12.2026", "0", Out("21.12.26", "X", "-1"))).Split('\n');
+        lines[line - 1] = replacement;
+
+        var error = Assert.Throws<InvalidStatementException>(
+            () => StatementParser.Parse(Encoding.UTF8.GetBytes(string.Join("\r\n", lines))));
+
+        Assert.StartsWith($"Zeile {line}: ", error.Message);
+    }
+
+    [Fact]
+    public void Files_that_are_not_statements_are_refused()
+    {
+        Assert.StartsWith("Zeile 1: ", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([])).Message);
+        // "ä" in Latin-1
+        Assert.Contains("UTF-8", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([0xE4])).Message);
+        Assert.Contains("UTF-8", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([0])).Message);
+    }
+}

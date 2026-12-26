@@ -49,6 +49,15 @@ public sealed class AppFixture(PostgresFixture postgres) : WebApplicationFactory
         return user.Id;
     }
 
+    /// <summary>Gives a test its own user, because the tests of a class share a database.</summary>
+    public async Task<HttpClient> LogInAsNewUserAsync()
+    {
+        await CreateLoggedInClientAsync();
+        var name = Guid.NewGuid().ToString();
+        await AddUserAsync(name);
+        return await LogInAsync(name);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // The last value wins, so this replaces the default database in the container's connection string.

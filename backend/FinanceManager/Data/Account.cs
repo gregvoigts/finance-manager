@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
+
 namespace FinanceManager.Data;
 
-public class Account
+public partial class Account
 {
     public int Id { get; set; }
     public int UserId { get; set; }
@@ -14,7 +16,14 @@ public class Account
     }
 
     public List<ReportedBalance> ReportedBalances { get; } = [];
+    public List<MovementSide> MovementSides { get; } = [];
 
     public static string NormalizeIban(string iban) =>
         string.Concat(iban.Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+
+    /// <summary>Checks the format of a normalized IBAN, not its checksum.</summary>
+    public static bool IsValidIban(string iban) => IbanFormat().IsMatch(iban);
+
+    [GeneratedRegex(@"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\z")]
+    private static partial Regex IbanFormat();
 }

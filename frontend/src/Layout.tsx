@@ -4,11 +4,15 @@ import type { ReactNode } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router'
 import { AccountsPage } from './AccountsPage'
 import { api } from './api'
+import { ImportPage } from './ImportPage'
 import { OverviewPage } from './OverviewPage'
+import { TransactionsPage } from './TransactionsPage'
 
 /** Every page of the app, in navigation order. */
 const pages: { path: string; label: string; element: ReactNode }[] = [
   { path: '/', label: 'Übersicht', element: <OverviewPage /> },
+  { path: '/umsaetze', label: 'Umsätze', element: <TransactionsPage /> },
+  { path: '/import', label: 'Import', element: <ImportPage /> },
   { path: '/konten', label: 'Konten', element: <AccountsPage /> },
 ]
 

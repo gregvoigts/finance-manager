@@ -48,6 +48,60 @@ namespace FinanceManager.Data.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("FinanceManager.Data.Movement", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Movements");
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.MovementSide", b =>
+                {
+                    b.Property<int>("MovementId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateOnly>("BookingDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Counterparty")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CounterpartyIban")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<string[]>("Original")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("ValueDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("MovementId", "AccountId");
+
+                    b.HasIndex("AccountId", "BookingDate");
+
+                    b.ToTable("MovementSides");
+                });
+
             modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
                 {
                     b.Property<int>("AccountId")
@@ -120,6 +174,25 @@ namespace FinanceManager.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("FinanceManager.Data.MovementSide", b =>
+                {
+                    b.HasOne("FinanceManager.Data.Account", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FinanceManager.Data.Movement", "Movement")
+                        .WithMany("Sides")
+                        .HasForeignKey("MovementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+
+                    b.Navigation("Movement");
+                });
+
             modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
                 {
                     b.HasOne("FinanceManager.Data.Account", null)
@@ -132,6 +205,11 @@ namespace FinanceManager.Data.Migrations
             modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
                     b.Navigation("ReportedBalances");
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.Movement", b =>
+                {
+                    b.Navigation("Sides");
                 });
 #pragma warning restore 612, 618
         }

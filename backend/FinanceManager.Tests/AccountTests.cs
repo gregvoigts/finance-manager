@@ -17,7 +17,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Overview_shows_each_account_and_the_total()
     {
-        var client = await LogInAsNewUserAsync();
+        var client = await app.LogInAsNewUserAsync();
         Assert.Equal(0, (await GetOverviewAsync(client)).Total);
 
         await CreateAsync(client, " Girokonto ", "de02 1203 0000 0000 2020 51", 200.55m, "2026-12-22");
@@ -36,7 +36,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Only_one_of_many_simultaneous_accounts_with_the_same_iban_is_created()
     {
-        var client = await LogInAsNewUserAsync();
+        var client = await app.LogInAsNewUserAsync();
         string[] spellings = [Iban, Iban.ToLowerInvariant(), "DE02 1203 0000 0000 2020 51", " de02\u00a01203 00000000202051 "];
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(i =>
@@ -47,7 +47,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Single((await GetOverviewAsync(client)).Accounts);
 
         // The IBAN is unique per user, not across users.
-        await CreateAsync(await LogInAsNewUserAsync(), "Gemeinschaftskonto", Iban, 1, "2026-12-01");
+        await CreateAsync(await app.LogInAsNewUserAsync(), "Gemeinschaftskonto", Iban, 1, "2026-12-01");
     }
 
     [Theory]
@@ -59,7 +59,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("Konto", null, "1", "2999-01-01")]
     public async Task Invalid_account_is_refused(string name, string? iban, string? balance, string? date)
     {
-        var client = await LogInAsNewUserAsync();
+        var client = await app.LogInAsNewUserAsync();
         decimal? amount = balance is null ? null : decimal.Parse(balance, CultureInfo.InvariantCulture);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAccountAsync(client, name, iban, amount, date)).StatusCode);
@@ -69,7 +69,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Newest_reported_balance_is_authoritative_and_the_same_date_replaces()
     {
-        var client = await LogInAsNewUserAsync();
+        var client = await app.LogInAsNewUserAsync();
         await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
         var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
@@ -91,7 +91,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Account_can_be_renamed()
     {
-        var client = await LogInAsNewUserAsync();
+        var client = await app.LogInAsNewUserAsync();
         await CreateAsync(client, "Girokonto", Iban, 100, "2026-12-10");
         var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
@@ -104,10 +104,10 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task User_cannot_read_or_change_another_users_account()
     {
-        var owner = await LogInAsNewUserAsync();
+        var owner = await app.LogInAsNewUserAsync();
         await CreateAsync(owner, "Girokonto", Iban, 100, "2026-12-10");
         var before = (await GetOverviewAsync(owner)).Accounts.Single();
-        var other = await LogInAsNewUserAsync();
+        var other = await app.LogInAsNewUserAsync();
 
         var visible = await GetOverviewAsync(other);
         Assert.Empty(visible.Accounts);
@@ -125,15 +125,6 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
     private Task<HttpResponseMessage> PostBalanceAsync(HttpClient client, int id, decimal balance, string balanceDate) =>
         client.PostAsJsonAsync(
             $"/api/accounts/{id}/balances", new { Balance = balance, BalanceDate = balanceDate }, _cancellationToken);
-
-    /// <summary>Gives every test its own user, because the tests share a database.</summary>
-    private async Task<HttpClient> LogInAsNewUserAsync()
-    {
-        await app.CreateLoggedInClientAsync();
-        var name = Guid.NewGuid().ToString();
-        await app.AddUserAsync(name);
-        return await app.LogInAsync(name);
-    }
 
     private async Task<Overview> GetOverviewAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!;

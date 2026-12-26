@@ -35,7 +35,7 @@ export function AccountsPage() {
                   <Table.Td>{account.name}</Table.Td>
                   <Table.Td>{account.iban ? formatIban(account.iban) : '–'}</Table.Td>
                   <Table.Td>
-                    {formatMoney(account.balance)} am {formatDate(account.balanceDate)}
+                    {formatMoney(account.reportedBalance)} am {formatDate(account.reportedDate)}
                   </Table.Td>
                   <Table.Td>
                     <Group justify="flex-end" gap="xs" wrap="nowrap">

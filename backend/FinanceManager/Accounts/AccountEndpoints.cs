@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.RegularExpressions;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
@@ -7,7 +6,7 @@ using Npgsql;
 
 namespace FinanceManager.Accounts;
 
-public static partial class AccountEndpoints
+public static class AccountEndpoints
 {
     private const int MaxNameLength = 100;
     private const decimal MaxBalance = 999_999_999_999.99m;
@@ -26,8 +25,11 @@ public static partial class AccountEndpoints
         api.MapPost("/accounts/{id:int}/balances", ReportBalanceAsync);
     }
 
+    /// <summary>
+    /// Returns the booked balances at the end of the given date. Without one, they include every booked movement.
+    /// </summary>
     private static async Task<object> GetOverviewAsync(
-        ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+        ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken, DateOnly? date = null)
     {
         var userId = user.GetId();
         var accounts = await db.Accounts
@@ -35,24 +37,35 @@ public static partial class AccountEndpoints
             .OrderBy(account => account.Name).ThenBy(account => account.Id)
             .Select(account => new
             {
-                account.Id,
-                account.Name,
-                account.Iban,
+                Account = account,
                 Newest = account.ReportedBalances.OrderByDescending(balance => balance.Date).First(),
             })
-            .ToListAsync(cancellationToken);
-        return new
-        {
-            Accounts = accounts.Select(account => new
+            .Select(x => new
             {
-                account.Id,
-                account.Name,
-                account.Iban,
-                Balance = account.Newest.Amount,
-                BalanceDate = account.Newest.Date,
-            }),
-            Total = accounts.Sum(account => account.Newest.Amount),
-        };
+                x.Account.Id,
+                x.Account.Name,
+                x.Account.Iban,
+                x.Newest,
+                Later = x.Account.MovementSides
+                    .Where(side => side.BookingDate > x.Newest.Date && (date == null || side.BookingDate <= date))
+                    .Sum(side => side.Amount),
+                Undone = x.Account.MovementSides
+                    .Where(side => side.BookingDate <= x.Newest.Date && side.BookingDate > date)
+                    .Sum(side => side.Amount),
+                LastBooking = x.Account.MovementSides.Max(side => (DateOnly?)side.BookingDate),
+            })
+            .ToListAsync(cancellationToken);
+        var balances = accounts.Select(account => new
+        {
+            account.Id,
+            account.Name,
+            account.Iban,
+            Balance = account.Newest.Amount + account.Later - account.Undone,
+            BalanceDate = date ?? (account.LastBooking > account.Newest.Date ? account.LastBooking : account.Newest.Date),
+            ReportedBalance = account.Newest.Amount,
+            ReportedDate = account.Newest.Date,
+        }).ToList();
+        return new { Accounts = balances, Total = balances.Sum(account => account.Balance) };
     }
 
     private static async Task<IResult> CreateAsync(
@@ -71,11 +84,17 @@ public static partial class AccountEndpoints
             Iban = string.IsNullOrWhiteSpace(input.Iban) ? null : input.Iban,
             ReportedBalances = { new ReportedBalance { Date = input.BalanceDate!.Value, Amount = input.Balance!.Value } },
         };
-        if (account.Iban is not null && !IbanFormat().IsMatch(account.Iban))
+        if (account.Iban is not null && !Account.IsValidIban(account.Iban))
         {
             return Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
         }
 
+        return await AddAsync(db, account, cancellationToken) ?? Results.NoContent();
+    }
+
+    /// <summary>Saves a new account. Returns a problem if the user already has one with the same IBAN.</summary>
+    public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
+    {
         db.Accounts.Add(account);
         try
         {
@@ -86,7 +105,7 @@ public static partial class AccountEndpoints
             return Results.Problem("Es gibt schon ein Konto mit dieser IBAN.", statusCode: 409);
         }
 
-        return Results.NoContent();
+        return null;
     }
 
     private static async Task<IResult> RenameAsync(
@@ -105,7 +124,6 @@ public static partial class AccountEndpoints
         return renamed == 0 ? AccountNotFound() : Results.NoContent();
     }
 
-    /// <summary>Adds a reported balance. A second one for the same date corrects the first.</summary>
     private static async Task<IResult> ReportBalanceAsync(
         int id, NewBalance input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
@@ -114,20 +132,32 @@ public static partial class AccountEndpoints
             return problem;
         }
 
+        return await SaveBalanceAsync(db, user.GetId(), id, input.BalanceDate!.Value, input.Balance!.Value, cancellationToken)
+            ? Results.NoContent()
+            : AccountNotFound();
+    }
+
+    /// <summary>
+    /// Adds a reported balance. A second one for the same date corrects the first. Returns false if the user has no
+    /// such account.
+    /// </summary>
+    public static async Task<bool> SaveBalanceAsync(
+        AppDbContext db, int userId, int accountId, DateOnly date, decimal amount, CancellationToken cancellationToken)
+    {
         // One statement, so that simultaneous requests for the same date cannot collide.
         var saved = await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO "ReportedBalances" ("AccountId", "Date", "Amount")
-            SELECT "Id", {input.BalanceDate}, {input.Balance} FROM "Accounts" WHERE "Id" = {id} AND "UserId" = {user.GetId()}
+            SELECT "Id", {date}, {amount} FROM "Accounts" WHERE "Id" = {accountId} AND "UserId" = {userId}
             ON CONFLICT ("AccountId", "Date") DO UPDATE SET "Amount" = EXCLUDED."Amount"
             """,
             cancellationToken);
-        return saved == 0 ? AccountNotFound() : Results.NoContent();
+        return saved > 0;
     }
 
     private static IResult AccountNotFound() => Results.Problem("Dieses Konto gibt es nicht.", statusCode: 404);
 
-    private static IResult? CheckName(string name) => name.Length is 0 or > MaxNameLength
+    public static IResult? CheckName(string name) => name.Length is 0 or > MaxNameLength
         ? Results.Problem($"Der Name muss 1 bis {MaxNameLength} Zeichen lang sein.", statusCode: 400)
         : null;
 
@@ -138,16 +168,11 @@ public static partial class AccountEndpoints
             return Results.Problem("Der Kontostand muss ein Betrag mit höchstens zwei Nachkommastellen sein.", statusCode: 400);
         }
 
-        // A date in the future would stay the newest and hide later balances. The server runs in UTC, so the user's
-        // day may already be one ahead.
-        if (date is not { } day || day > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1))
+        if (date is not { } day || ReportedBalance.IsInFuture(day))
         {
             return Results.Problem("Der Kontostand braucht ein Datum, das nicht in der Zukunft liegt.", statusCode: 400);
         }
 
         return null;
     }
-
-    [GeneratedRegex(@"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\z")]
-    private static partial Regex IbanFormat();
 }

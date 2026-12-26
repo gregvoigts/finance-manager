@@ -5,8 +5,11 @@ export interface Account {
   id: number
   name: string
   iban: string | null
+  /** The booked balance on balanceDate, calculated from the newest reported one. */
   balance: number
   balanceDate: string
+  reportedBalance: number
+  reportedDate: string
 }
 
 interface Overview {

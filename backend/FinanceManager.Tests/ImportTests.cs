@@ -1,0 +1,262 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using static FinanceManager.Tests.TestStatement;
+
+namespace FinanceManager.Tests;
+
+public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
+{
+    private const string OtherIban = "DE89370400440532013000";
+
+    private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
+
+    private record ImportResult(string? UnknownIban, string? AccountName, int New, int AlreadyKnown);
+
+    private record Account(
+        int Id, string Name, string? Iban, decimal Balance, DateOnly BalanceDate, decimal ReportedBalance, DateOnly ReportedDate);
+
+    private record Overview(Account[] Accounts, decimal Total);
+
+    private record Transaction(
+        int Id, string AccountName, DateOnly BookingDate, DateOnly ValueDate, string Counterparty, string CounterpartyIban,
+        string Purpose, decimal Amount);
+
+    private record TransactionList(Transaction[] Transactions, int Total);
+
+    [Fact]
+    public async Task Unknown_iban_offers_to_create_the_account_and_saves_nothing_before()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        // The row's IBAN is just as unknown, but only the statement's own one is offered.
+        var file = Create("22.12.2026", "200,55", Out("21.12.26", "Bäckerei", "-27"), In("01.12.26", "Beispiel GmbH", "1.000,00"));
+
+        Assert.Equal(Iban, (await ImportAsync(client, file)).UnknownIban);
+        Assert.Empty((await GetOverviewAsync(client)).Accounts);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(client, file, new string('x', 101))).StatusCode);
+        Assert.Empty((await GetOverviewAsync(client)).Accounts);
+
+        Assert.Equal(new ImportResult(null, "Girokonto", 2, 0), await ImportAsync(client, file, " Girokonto "));
+
+        var account = (await GetOverviewAsync(client)).Accounts.Single();
+        Assert.Equal(
+            ("Girokonto", Iban, 200.55m, new DateOnly(2026, 12, 22)),
+            (account.Name, account.Iban, account.Balance, account.BalanceDate));
+        Assert.Collection(
+            (await ListAsync(client)).Transactions,
+            bakery => Assert.Equal(
+                ("Girokonto", new DateOnly(2026, 12, 21), new DateOnly(2026, 12, 21), "Bäckerei", OtherIban, "Einkauf", -27m),
+                (bakery.AccountName, bakery.BookingDate, bakery.ValueDate, bakery.Counterparty, bakery.CounterpartyIban,
+                    bakery.Purpose, bakery.Amount)),
+            salary => Assert.Equal(("Beispiel GmbH", 1000m), (salary.Counterparty, salary.Amount)));
+    }
+
+    [Fact]
+    public async Task Repeated_and_overlapping_rows_are_added_once_and_identical_purchases_are_kept()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        var coffee = Out("10.12.26", "Café", "-3,50");
+        var rent = Out("01.12.26", "Vermieter", "-800");
+
+        Assert.Equal(new ImportResult(null, "Giro", 2, 0), await ImportAsync(client, Create("10.12.2026", "100", coffee, rent), "Giro"));
+        Assert.Equal(new ImportResult(null, "Giro", 0, 2), await ImportAsync(client, Create("10.12.2026", "100", coffee, rent)));
+        // Two identical rows in the file and one in the database add exactly one.
+        var overlapping = Create("15.12.2026", "90", Out("15.12.26", "Kino", "-6,50"), coffee, coffee);
+        Assert.Equal(new ImportResult(null, "Giro", 2, 1), await ImportAsync(client, overlapping));
+        Assert.Equal(new ImportResult(null, "Giro", 0, 3), await ImportAsync(client, overlapping));
+
+        Assert.Equal(4, (await ListAsync(client)).Total);
+    }
+
+    [Fact]
+    public async Task Every_column_except_the_status_distinguishes_rows()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        var original = Out("10.12.26", "Café", "-3,50");
+        await ImportAsync(client, Create("10.12.2026", "100", original), "Giro");
+
+        var count = original.Split(';').Length;
+        for (var column = 0; column < count; column++)
+        {
+            if (column is 2 or 6)
+            {
+                // The status is not compared, and the direction cannot change alone.
+                continue;
+            }
+
+            var fields = original.Split(';');
+            fields[column] = column switch
+            {
+                0 or 1 => "\"09.12.26\"",
+                8 => "\"-3,51\"",
+                _ => "\"anders\"",
+            };
+            var result = await ImportAsync(client, Create("10.12.2026", "100", string.Join(';', fields)));
+            Assert.Equal((column, 1, 0), (column, result.New, result.AlreadyKnown));
+        }
+    }
+
+    [Fact]
+    public async Task Simultaneous_imports_create_one_account_and_no_duplicates()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        var file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"), Out("20.12.26", "Kino", "-9"));
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => ImportAsync(client, file, "Giro")));
+
+        Assert.Single(results, new ImportResult(null, "Giro", 2, 0));
+        Assert.Equal(9, results.Count(result => result == new ImportResult(null, "Giro", 0, 2)));
+        Assert.Single((await GetOverviewAsync(client)).Accounts);
+        Assert.Equal(2, (await ListAsync(client)).Total);
+    }
+
+    [Fact]
+    public async Task Invalid_or_pending_row_rejects_the_whole_file()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await ImportAsync(client, Create("01.12.2026", "100"), "Giro");
+        var valid = Out("21.12.26", "Bäckerei", "-27");
+
+        Assert.StartsWith("Zeile 7: ", await RefusedAsync(Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "9"))));
+        Assert.StartsWith("Zeile 7: ", await RefusedAsync(
+            Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "-9", status: "Vorgemerkt"))));
+
+        Assert.Equal(0, (await ListAsync(client)).Total);
+        Assert.Equal(100, (await GetOverviewAsync(client)).Total);
+
+        async Task<string> RefusedAsync(byte[] file)
+        {
+            var response = await PostAsync(client, file);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            return await GetProblemAsync(response);
+        }
+    }
+
+    [Fact]
+    public async Task Missing_and_oversized_files_are_refused_in_german()
+    {
+        var client = await app.LogInAsNewUserAsync();
+
+        var tooLarge = await PostAsync(client, new byte[5 * 1024 * 1024 + 1]);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        Assert.Contains("größer als 5 MB", await GetProblemAsync(tooLarge));
+
+        using var form = new MultipartFormDataContent { { new StringContent("Giro"), "accountName" } };
+        var missing = await client.PostAsync("/api/import", form, _cancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Contains("Umsatzliste", await GetProblemAsync(missing));
+    }
+
+    [Fact]
+    public async Task Balance_is_calculated_forward_and_backward_from_the_newest_reported_one()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await ImportAsync(
+            client,
+            Create("20.12.2026", "100", Out("20.12.26", "A", "-10"), Out("15.12.26", "B", "-20"), In("10.12.26", "C", "50")),
+            "Giro");
+
+        Assert.Equal(100, await BalanceOnAsync("2026-12-20"));
+        Assert.Equal(110, await BalanceOnAsync("2026-12-19"));
+        Assert.Equal(110, await BalanceOnAsync("2026-12-15"));
+        Assert.Equal(130, await BalanceOnAsync("2026-12-14"));
+        Assert.Equal(80, await BalanceOnAsync("2026-12-09"));
+        Assert.Equal(100, await BalanceOnAsync("2026-12-24"));
+
+        // An older statement contributes rows, also later ones, and its own reported balance without replacing the newest.
+        await ImportAsync(client, Create("12.12.2026", "999", Out("22.12.26", "D", "-5"), Out("08.12.26", "E", "-1")));
+
+        Assert.Equal(100, await BalanceOnAsync("2026-12-20"));
+        Assert.Equal(100, await BalanceOnAsync("2026-12-21"));
+        Assert.Equal(95, await BalanceOnAsync("2026-12-22"));
+        Assert.Equal(81, await BalanceOnAsync("2026-12-07"));
+        var latest = await GetOverviewAsync(client);
+        Assert.Equal(95, latest.Total);
+        var account = latest.Accounts.Single();
+        Assert.Equal((95, new DateOnly(2026, 12, 22)), (account.Balance, account.BalanceDate));
+        Assert.Equal((100, new DateOnly(2026, 12, 20)), (account.ReportedBalance, account.ReportedDate));
+
+        async Task<decimal> BalanceOnAsync(string date)
+        {
+            var overview = await GetOverviewAsync(client, $"?date={date}");
+            Assert.Equal(DateOnly.Parse(date), overview.Accounts.Single().BalanceDate);
+            return overview.Total;
+        }
+    }
+
+    [Fact]
+    public async Task Transactions_can_be_searched_and_filtered()
+    {
+        var client = await app.LogInAsNewUserAsync();
+        await ImportAsync(
+            client,
+            Create("20.12.2026", "0", Out("20.12.26", "Bäckerei Korn", "-1", "100% Dinkel"), Out("10.12.26", "Kino", "-2", "Abend")),
+            "Giro");
+        await ImportAsync(client, CreateFor("DE75512108001245126199", "20.12.2026", "0", In("15.12.26", "Bank", "3", "Zinsen")), "Sparen");
+        var savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Id;
+
+        Assert.Equal(["Bäckerei Korn", "Bank", "Kino"], await FindAsync(""));
+        Assert.Equal(["Bäckerei Korn"], await FindAsync("?search=" + Uri.EscapeDataString(" BÄCKEREI ")));
+        Assert.Equal(["Bäckerei Korn"], await FindAsync("?search=" + Uri.EscapeDataString("0% d")));
+        Assert.Empty(await FindAsync("?search=" + Uri.EscapeDataString("K%o")));
+        Assert.Equal(["Kino"], await FindAsync("?search=abend"));
+        Assert.Equal(3, (await FindAsync("?search=de89%203704")).Length);
+        Assert.Equal(["Bank"], await FindAsync($"?accountId={savings}"));
+        Assert.Equal(["Bank", "Kino"], await FindAsync("?to=2026-12-15"));
+        Assert.Equal(["Bäckerei Korn", "Bank"], await FindAsync("?from=2026-12-15"));
+        Assert.Empty(await FindAsync($"?accountId={savings}&search=kino"));
+
+        var page = await ListAsync(client, "?limit=2");
+        Assert.Equal((2, 3), (page.Transactions.Length, page.Total));
+
+        async Task<string[]> FindAsync(string query) =>
+            [.. (await ListAsync(client, query)).Transactions.Select(transaction => transaction.Counterparty)];
+    }
+
+    [Fact]
+    public async Task Users_do_not_share_imported_data()
+    {
+        var file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"));
+        var owner = await app.LogInAsNewUserAsync();
+        await ImportAsync(owner, file, "Giro");
+        var accountId = (await GetOverviewAsync(owner)).Accounts.Single().Id;
+        var other = await app.LogInAsNewUserAsync();
+
+        Assert.Equal(0, (await ListAsync(other)).Total);
+        Assert.Equal(0, (await ListAsync(other, $"?accountId={accountId}")).Total);
+        Assert.Equal(Iban, (await ImportAsync(other, file)).UnknownIban);
+        Assert.Equal(new ImportResult(null, "Meins", 1, 0), await ImportAsync(other, file, "Meins"));
+        Assert.Equal(1, (await ListAsync(owner)).Total);
+
+        var anonymous = app.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(anonymous, file)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/transactions", _cancellationToken)).StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> PostAsync(HttpClient client, byte[] file, string? accountName = null)
+    {
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "umsaetze.csv" } };
+        if (accountName is not null)
+        {
+            form.Add(new StringContent(accountName), "accountName");
+        }
+
+        return await client.PostAsync("/api/import", form, _cancellationToken);
+    }
+
+    private async Task<ImportResult> ImportAsync(HttpClient client, byte[] file, string? accountName = null)
+    {
+        var response = await PostAsync(client, file, accountName);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ImportResult>(_cancellationToken))!;
+    }
+
+    private async Task<string> GetProblemAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>(_cancellationToken)).GetProperty("detail").GetString()!;
+
+    private async Task<Overview> GetOverviewAsync(HttpClient client, string query = "") =>
+        (await client.GetFromJsonAsync<Overview>("/api/accounts" + query, _cancellationToken))!;
+
+    private async Task<TransactionList> ListAsync(HttpClient client, string query = "") =>
+        (await client.GetFromJsonAsync<TransactionList>("/api/transactions" + query, _cancellationToken))!;
+}

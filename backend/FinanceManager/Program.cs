@@ -2,6 +2,8 @@ using FinanceManager.Accounts;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using FinanceManager.Health;
+using FinanceManager.Import;
+using FinanceManager.Transactions;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -32,6 +34,8 @@ var api = app.MapGroup("/api");
 api.MapHealth();
 api.MapAuth();
 api.MapAccounts();
+api.MapImport();
+api.MapTransactions();
 api.MapFallback("{**path}", () => Results.NotFound());
 
 app.MapFallbackToFile("index.html").AllowAnonymous();
