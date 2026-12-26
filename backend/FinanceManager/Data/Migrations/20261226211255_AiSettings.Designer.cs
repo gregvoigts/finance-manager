@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace FinanceManager.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261226211420_Movements")]
-    partial class Movements
+    [Migration("20261226211255_AiSettings")]
+    partial class AiSettings
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -51,58 +51,28 @@ namespace FinanceManager.Data.Migrations
                     b.ToTable("Accounts");
                 });
 
-            modelBuilder.Entity("FinanceManager.Data.Movement", b =>
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
                 {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
+                    b.Property<int>("UserId")
                         .HasColumnType("integer");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<string>("ApiKey")
+                        .HasColumnType("text");
 
-                    b.HasKey("Id");
-
-                    b.ToTable("Movements");
-                });
-
-            modelBuilder.Entity("FinanceManager.Data.MovementSide", b =>
-                {
-                    b.Property<int>("MovementId")
+                    b.Property<int>("ConfidenceThreshold")
                         .HasColumnType("integer");
 
-                    b.Property<int>("AccountId")
-                        .HasColumnType("integer");
-
-                    b.Property<decimal>("Amount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
-
-                    b.Property<DateOnly>("BookingDate")
-                        .HasColumnType("date");
-
-                    b.Property<string>("Counterparty")
+                    b.Property<string>("Model")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("CounterpartyIban")
+                    b.Property<string>("Url")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.PrimitiveCollection<string[]>("Original")
-                        .IsRequired()
-                        .HasColumnType("text[]");
+                    b.HasKey("UserId");
 
-                    b.Property<string>("Purpose")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<DateOnly>("ValueDate")
-                        .HasColumnType("date");
-
-                    b.HasKey("MovementId", "AccountId");
-
-                    b.HasIndex("AccountId", "BookingDate");
-
-                    b.ToTable("MovementSides");
+                    b.ToTable("AiSettings");
                 });
 
             modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
@@ -177,23 +147,13 @@ namespace FinanceManager.Data.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("FinanceManager.Data.MovementSide", b =>
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
                 {
-                    b.HasOne("FinanceManager.Data.Account", "Account")
-                        .WithMany()
-                        .HasForeignKey("AccountId")
+                    b.HasOne("FinanceManager.Data.User", null)
+                        .WithOne()
+                        .HasForeignKey("FinanceManager.Data.AiSettings", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.HasOne("FinanceManager.Data.Movement", "Movement")
-                        .WithMany("Sides")
-                        .HasForeignKey("MovementId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Account");
-
-                    b.Navigation("Movement");
                 });
 
             modelBuilder.Entity("FinanceManager.Data.ReportedBalance", b =>
@@ -208,11 +168,6 @@ namespace FinanceManager.Data.Migrations
             modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
                     b.Navigation("ReportedBalances");
-                });
-
-            modelBuilder.Entity("FinanceManager.Data.Movement", b =>
-                {
-                    b.Navigation("Sides");
                 });
 #pragma warning restore 612, 618
         }

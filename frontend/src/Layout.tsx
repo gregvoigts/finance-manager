@@ -3,6 +3,7 @@ import { useDisclosure } from '@mantine/hooks'
 import type { ReactNode } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router'
 import { AccountsPage } from './AccountsPage'
+import { AiSettingsPage } from './AiSettingsPage'
 import { api } from './api'
 import { ImportPage } from './ImportPage'
 import { OverviewPage } from './OverviewPage'
@@ -14,6 +15,7 @@ const pages: { path: string; label: string; element: ReactNode }[] = [
   { path: '/umsaetze', label: 'Umsätze', element: <TransactionsPage /> },
   { path: '/import', label: 'Import', element: <ImportPage /> },
   { path: '/konten', label: 'Konten', element: <AccountsPage /> },
+  { path: '/ki-einstellungen', label: 'KI-Einstellungen', element: <AiSettingsPage /> },
 ]
 
 /** The frame around all pages once the user is logged in. */

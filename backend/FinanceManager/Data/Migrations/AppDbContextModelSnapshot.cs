@@ -48,6 +48,30 @@ namespace FinanceManager.Data.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ApiKey")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ConfidenceThreshold")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("AiSettings");
+                });
+
             modelBuilder.Entity("FinanceManager.Data.Movement", b =>
                 {
                     b.Property<int>("Id")
@@ -174,10 +198,19 @@ namespace FinanceManager.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
+                {
+                    b.HasOne("FinanceManager.Data.User", null)
+                        .WithOne()
+                        .HasForeignKey("FinanceManager.Data.AiSettings", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FinanceManager.Data.MovementSide", b =>
                 {
                     b.HasOne("FinanceManager.Data.Account", "Account")
-                        .WithMany()
+                        .WithMany("MovementSides")
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -204,6 +237,8 @@ namespace FinanceManager.Data.Migrations
 
             modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
+                    b.Navigation("MovementSides");
+
                     b.Navigation("ReportedBalances");
                 });
 

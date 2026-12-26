@@ -9,6 +9,9 @@ services:
       - "${APP_PORT:-8080}:8080"
     environment:
       ConnectionStrings__Database: Host=db;Database=financemanager;Username=postgres;Password=${POSTGRES_PASSWORD:?Set it in .env};GSS Encryption Mode=Disable
+    # Lets the app reach an AI server on this machine. Docker Desktop knows the name anyway, Linux does not.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy

@@ -40,6 +40,45 @@ docker compose exec app dotnet FinanceManager.dll reset-password
 
 It also shows your user name and logs out all browsers.
 
+## AI categorization
+
+The app can use any server with an OpenAI-compatible chat completions API. Enter it on the page "KI-Einstellungen", save, and select "Verbindung testen".
+
+If you enter a cloud service, your transaction data leaves your home network. With a local model in LM Studio or Ollama, it does not. The cloud models that Ollama also offers do send it out.
+
+| | LM Studio | Ollama |
+| --- | --- | --- |
+| Adresse, server on the same machine as the app | `http://host.docker.internal:1234/v1` | `http://host.docker.internal:11434/v1` |
+| Adresse, server on another machine | `http://<its IP address>:1234/v1` | `http://<its IP address>:11434/v1` |
+| Modell | The model identifier shown in LM Studio | A name from `ollama list` |
+| API-Schlüssel | Empty, unless you turned on authentication in its server settings | Empty |
+
+### Access from inside the container
+
+The app runs in a container, where `localhost` means the container itself. `host.docker.internal` is the machine that runs Docker; `compose.yaml` sets this name up for Linux, too.
+
+By default, both servers accept connections only from their own machine, which excludes containers on Linux. Change the listen address:
+
+- **LM Studio:** turn on "Serve on Local Network" in the server settings, or run `lms server start --bind 0.0.0.0`.
+- **Ollama as a Linux service:** run `sudo systemctl edit ollama.service` and add:
+
+  ```ini
+  [Service]
+  Environment="OLLAMA_HOST=0.0.0.0:11434"
+  ```
+
+  Then run `sudo systemctl daemon-reload` and `sudo systemctl restart ollama`. On macOS and Windows, set the same variable as described in the [Ollama FAQ](https://docs.ollama.com/faq).
+
+**Warning:** With `0.0.0.0`, every device in your network can use the AI server. By default, neither server asks for a password. Limit the port with a firewall if you do not want that. On Linux, you can instead listen only on Docker's own address, which other devices normally cannot reach: `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'` prints it, usually `172.17.0.1`. The `ollama` command then needs the same `OLLAMA_HOST` value in your terminal.
+
+If the test reports a timeout after about 10 seconds, a firewall on the server's machine probably blocks the connection. With ufw on Linux, allow the port for Docker's networks, which usually lie in this range (LM Studio uses port 1234):
+
+```sh
+sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+```
+
+A timeout after 2 minutes means that the server was reached but the model did not answer in time. Try a smaller one.
+
 ## Backup and restore
 
 The backup is a plain SQL dump of the database, made with `pg_dump` inside the `db` container.
