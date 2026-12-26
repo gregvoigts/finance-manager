@@ -2,6 +2,7 @@ import { Alert, Button, Group, Loader, Modal, NumberInput, Stack, Table, Text, T
 import { useEffect, useState, type FormEvent } from 'react'
 import { formatDate, formatIban, formatMoney, useOverview, type Account } from './accounts'
 import { api } from './api'
+import { BalanceGapWarning } from './BalanceGapWarning'
 
 type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Account }
 
@@ -19,6 +20,9 @@ export function AccountsPage() {
       {error && <Alert color="red">{error}</Alert>}
       {!overview && !error && <Loader aria-label="Wird geladen" />}
       {overview?.accounts.length === 0 && <Text>Du hast noch keine Konten.</Text>}
+      {overview?.accounts.map((account) => (
+        <BalanceGapWarning key={account.id} accountName={account.name} gaps={account.balanceGaps} />
+      ))}
       {overview && overview.accounts.length > 0 && (
         <Table.ScrollContainer minWidth={820}>
           <Table>
