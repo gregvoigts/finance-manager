@@ -325,3 +325,13 @@ tr:hover > .nameColumn {
   padding: 7px 0;
   font-size: var(--mantine-font-size-xs);
 }
+
+.detail .mantine-Tabs-tab {
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--mantine-color-dimmed);
+}
+
+.detail .mantine-Tabs-tab[data-active] {
+  color: var(--mantine-color-anchor);
+}

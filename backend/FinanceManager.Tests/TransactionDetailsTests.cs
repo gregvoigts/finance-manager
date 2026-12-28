@@ -9,6 +9,13 @@ namespace FinanceManager.Tests;
 /// <param name="app">The app under test.</param>
 public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
 {
+    private const string Savings = "DE75512108001245126199";
+
+    /// <summary>The row of the account "Sparen" for a transfer of 100 euros from the account "Giro".</summary>
+    private const string FromGiro =
+        "\"12.12.26\";\"13.12.26\";\"Gebucht\";\"Erika Girokonto\";\"Erika\";\"Eingang Rate\";\"Eingang\";" +
+        $"\"{Iban}\";\"100\";\"\";\"\";\"\"";
+
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
     /// <summary>One account's view of the entry. See the endpoint for the values.</summary>
@@ -80,6 +87,67 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
                 "DE89 3704 0044 0532 0130 00", "-1.009,50", "", "", "R 7",
             ],
             side.Original!);
+    }
+
+    /// <summary>
+    /// Each side of a transfer has the values of its own statement. The sender comes first, although the recipient's
+    /// account and statement were added first.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Complete_transfer_is_returned_with_both_sides_and_the_sender_first()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Sparen", Savings);
+        await CreateAccountAsync(client, "Giro", Iban);
+        await ImportAsync(client, CreateFor(Savings, "20.12.2026", "0", FromGiro));
+        await ImportAsync(client, Create(
+            "20.12.2026",
+            "0",
+            "\"10.12.26\";\"11.12.26\";\"Vorgemerkt\";\"Erika\";\"Erika Sparkonto\";\"Rate\";\"Ausgang\";" +
+            $"\"{Savings}\";\"-100\";\"\";\"\";\"\""));
+        int id = await GetOnlyIdAsync(client);
+
+        Details details = (await client.GetFromJsonAsync<Details>($"/api/transactions/{id}", _cancellationToken))!;
+
+        Assert.Equal(
+            (id, null, null, null, false),
+            (details.Id, details.CategoryId, details.CategorizedBy, details.Confidence, details.Uncertain));
+        Assert.Equal(
+            [
+                new Side(
+                    "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 11), true, -100,
+                    "Erika Sparkonto", Savings, "Rate", null),
+                new Side(
+                    "Sparen", Savings, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false, 100,
+                    "Erika Girokonto", Iban, "Eingang Rate", null),
+            ],
+            details.Sides.Select(side => side with { Original = null }));
+        Assert.Equal(["10.12.26", "12.12.26"], details.Sides.Select(side => side.Original![0]));
+    }
+
+    /// <summary>
+    /// The sender comes first even if only the recipient's statement is known. It has no statement row, and its dates
+    /// are those of the recipient.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Half_known_transfer_is_returned_with_the_unknown_sender_first()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Sparen", Savings);
+        await CreateAccountAsync(client, "Giro", Iban);
+        await ImportAsync(client, CreateFor(Savings, "20.12.2026", "0", FromGiro));
+        int id = await GetOnlyIdAsync(client);
+
+        Details details = (await client.GetFromJsonAsync<Details>($"/api/transactions/{id}", _cancellationToken))!;
+
+        Assert.Equal(
+            [("Giro", Iban, -100m, false), ("Sparen", Savings, 100m, true)],
+            details.Sides.Select(side => (side.AccountName, side.AccountIban, side.Amount, side.Original is not null)));
+        Assert.All(details.Sides, side => Assert.Equal(
+            (new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false, "Eingang Rate"),
+            (side.BookingDate, side.ValueDate, side.Pending, side.Purpose)));
     }
 
     /// <summary>The answer for another user's entry does not reveal that it exists.</summary>

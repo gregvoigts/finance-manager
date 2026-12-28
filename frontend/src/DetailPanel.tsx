@@ -1,6 +1,6 @@
-import { Alert, Button, CloseButton, Group, Loader, Select, Stack, Text, Title } from '@mantine/core'
+import { Alert, Button, CloseButton, Group, Loader, Select, Stack, Tabs, Text, Title } from '@mantine/core'
 import { useId, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
-import { formatDate, formatIban, formatSignedMoney } from './accounts'
+import { formatDate, formatIban, formatMoney, formatSignedMoney } from './accounts'
 import { useApi } from './api'
 import type { CategoryOption } from './categories'
 import type { AssignCategory, EntryDetails, EntrySide } from './transactions'
@@ -55,7 +55,7 @@ export function DetailPanel({ id, version, options, onAssign, onClose, ref }: De
         ) : (
           <>
             {details.sides.length > 1 ? (
-              <Text>Dieser Eintrag ist eine Umbuchung.</Text>
+              <TransferDetails sides={details.sides} />
             ) : (
               <TransactionDetails details={details} options={options} onAssign={onAssign} />
             )}
@@ -99,17 +99,12 @@ function TransactionDetails({ details, options, onAssign }: TransactionDetailsPr
         <Text c="dimmed">
           {side.accountName}, {formatDate(side.bookingDate)}
         </Text>
-        {side.pending && (
-          <Text mt={8}>
-            <strong>Vorgemerkt.</strong> Die Bank hat den Umsatz angekündigt, aber noch nicht gebucht. Im Kontostand
-            fehlt er noch.
-          </Text>
-        )}
+        {side.pending && <PendingNote />}
       </Stack>
       <CategorySection details={details} options={options} onAssign={onAssign} />
       <Facts title="Buchung">
         <Fact name="Konto">{side.accountName}</Fact>
-        <Fact name="Status">{side.pending ? 'Vorgemerkt' : 'Gebucht'}</Fact>
+        <Fact name="Status">{statusOf(side)}</Fact>
         <Fact name="Buchungsdatum">{formatDate(side.bookingDate)}</Fact>
         <Fact name="Wertstellung">{formatDate(side.valueDate)}</Fact>
       </Facts>
@@ -129,6 +124,98 @@ function TransactionDetails({ details, options, onAssign }: TransactionDetailsPr
       <OriginalSection side={side} />
     </>
   )
+}
+
+/**
+ * The parts of the panel that describe a transfer.
+ *
+ * @param props - Both sides, the sender first.
+ * @returns The heading, booking, both accounts and the original rows.
+ */
+function TransferDetails({ sides }: { sides: EntrySide[] }) {
+  const [sender, recipient] = sides
+
+  return (
+    <>
+      <Stack gap={6}>
+        <Title order={2}>Umbuchung</Title>
+        <Text fz={36} lh={1.15} fw={700} lts="-0.025em">
+          {formatMoney(Math.abs(sender.amount))}
+        </Text>
+        <Text c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+          Von {sender.accountName} an {recipient.accountName}
+        </Text>
+        {sides.some((side) => side.pending) && <PendingNote />}
+      </Stack>
+      <Text className="detailBox">Umbuchungen haben keine Kategorie und zählen nicht im Monatsbericht.</Text>
+      <Facts title="Buchung">
+        <Fact name="Status">{onceOrPerAccount(sides, statusOf)}</Fact>
+        <Fact name="Verwendungszweck">{onceOrPerAccount(sides, (side) => side.purpose)}</Fact>
+      </Facts>
+      <AccountFacts title="Sender" side={sender} />
+      <AccountFacts title="Empfänger" side={recipient} />
+      <TransferOriginalSection sides={sides} />
+    </>
+  )
+}
+
+/**
+ * Shows one account of a transfer and when the money moved there.
+ *
+ * @param props - The account's role in the transfer and its side.
+ * @returns The section.
+ */
+function AccountFacts({ title, side }: { title: string; side: EntrySide }) {
+  return (
+    <Facts title={title}>
+      <Fact name="Konto">{side.accountName}</Fact>
+      <Fact name="IBAN">
+        {side.accountIban ? (
+          <CopyableIban iban={side.accountIban} label={`IBAN von ${side.accountName} kopieren`} />
+        ) : (
+          <Text span c="dimmed">
+            Nicht hinterlegt
+          </Text>
+        )}
+      </Fact>
+      <Fact name="Buchungsdatum">{formatDate(side.bookingDate)}</Fact>
+      <Fact name="Wertstellung">{formatDate(side.valueDate)}</Fact>
+    </Facts>
+  )
+}
+
+/**
+ * Explains why the balance does not include a pending entry yet.
+ *
+ * @returns The explanation.
+ */
+function PendingNote() {
+  return (
+    <Text mt={8}>
+      <strong>Vorgemerkt.</strong> Die Bank hat den Umsatz angekündigt, aber noch nicht gebucht. Im Kontostand fehlt er
+      noch.
+    </Text>
+  )
+}
+
+/**
+ * Names the status of a side.
+ *
+ * @param side - The side.
+ * @returns "Vorgemerkt" or "Gebucht".
+ */
+const statusOf = (side: EntrySide) => (side.pending ? 'Vorgemerkt' : 'Gebucht')
+
+/**
+ * Describes something that the sides of a transfer may have in common.
+ *
+ * @param sides - Both sides.
+ * @param describe - Returns the text of one side.
+ * @returns The text if both sides have the same, otherwise a line with the account's name for each side.
+ */
+function onceOrPerAccount(sides: EntrySide[], describe: (side: EntrySide) => string) {
+  const [first, second] = sides.map(describe)
+  return first === second ? first : sides.map((side) => `${side.accountName}: ${describe(side)}`).join('\n')
 }
 
 /**
@@ -237,6 +324,56 @@ function OriginalSection({ side }: { side: EntrySide }) {
 }
 
 /**
+ * Shows the statement rows of a transfer, one tab for each account whose statement contains it.
+ *
+ * @param props - Both sides, the sender first.
+ * @returns The section, which also names an account whose statement is missing.
+ */
+function TransferOriginalSection({ sides }: { sides: EntrySide[] }) {
+  const headingId = useId()
+  const known = sides.filter((side) => side.original)
+
+  /**
+   * Identifies a side by its position, because two accounts can have the same name.
+   *
+   * @param side - One of the sides.
+   * @returns The value of its tab.
+   */
+  const tabOf = (side: EntrySide) => String(sides.indexOf(side))
+
+  return (
+    <Stack component="section" aria-labelledby={headingId} gap={12} pt={24} style={{ borderTop: '1px solid var(--line)' }}>
+      <Title order={3} id={headingId}>
+        {known.length > 1 ? 'Originalzeilen aus den Kontoauszügen' : 'Originalzeile aus dem Kontoauszug'}
+      </Title>
+      {known.length > 0 && (
+        <Tabs defaultValue={tabOf(known[0])}>
+          <Tabs.List aria-labelledby={headingId}>
+            {known.map((side) => (
+              <Tabs.Tab key={tabOf(side)} value={tabOf(side)}>
+                {side.accountName}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          {known.map((side) => (
+            <Tabs.Panel key={tabOf(side)} value={tabOf(side)}>
+              <OriginalRow cells={side.original!} />
+            </Tabs.Panel>
+          ))}
+        </Tabs>
+      )}
+      {sides
+        .filter((side) => !side.original)
+        .map((side) => (
+          <Text key={tabOf(side)} c="dimmed">
+            Noch kein Kontoauszug von {side.accountName} enthält diese Umbuchung.
+          </Text>
+        ))}
+    </Stack>
+  )
+}
+
+/**
  * Lists the columns of a statement row. They are numbered, because their names are not stored.
  *
  * @param props - The text of each column.
@@ -296,10 +433,10 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 /**
  * Shows an IBAN with a button that copies it without spaces.
  *
- * @param props - The IBAN without spaces.
+ * @param props - The IBAN without spaces and the button's accessible name, which tells several IBANs apart.
  * @returns The IBAN and the button, which says whether copying worked.
  */
-function CopyableIban({ iban }: { iban: string }) {
+function CopyableIban({ iban, label = 'IBAN kopieren' }: { iban: string; label?: string }) {
   const [copied, setCopied] = useState<boolean>()
 
   /**
@@ -315,7 +452,7 @@ function CopyableIban({ iban }: { iban: string }) {
   return (
     <Group gap="0 12px">
       <span>{formatIban(iban)}</span>
-      <Button variant="subtle" px={0} my={-11} aria-label={copied === undefined ? 'IBAN kopieren' : undefined} onClick={copy}>
+      <Button variant="subtle" px={0} my={-11} aria-label={copied === undefined ? label : undefined} onClick={copy}>
         {copied === undefined ? 'Kopieren' : copied ? 'Kopiert' : 'Kopieren nicht möglich'}
       </Button>
     </Group>
