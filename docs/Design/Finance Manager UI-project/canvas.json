@@ -49,8 +49,19 @@
       "x": 4560,
       "y": 1240,
       "w": 1440,
-      "h": 1590,
+      "h": 1690,
       "title": "Umbuchung im Detail",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "UmbuchungEinAuszug.dc.html",
+      "x": 6080,
+      "y": 1240,
+      "w": 1440,
+      "h": 1690,
+      "title": "Umbuchung, ein Auszug fehlt",
       "expand": "fill",
       "page": "app",
       "is_interactive": true

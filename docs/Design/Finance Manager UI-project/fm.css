@@ -64,3 +64,8 @@ body{margin:0;background:var(--bg)}
 .dl dt{color:var(--mut)}
 .dl dd{margin:0;font-weight:550;overflow-wrap:anywhere}
 .dl.raw>div{padding:7px 0;font-size:14px}
+.fm p.box{margin:0}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--edge)}
+.fm .tab{min-height:44px;padding:0 16px;margin-bottom:-1px;border:0;border-bottom:3px solid transparent;border-radius:8px 8px 0 0;background:none;color:var(--mut);font-weight:600;cursor:pointer}
+.fm .tab:hover{background:var(--sunk);color:var(--ink)}
+.fm .tab[aria-selected=true]{color:var(--acc);border-bottom-color:var(--acc)}

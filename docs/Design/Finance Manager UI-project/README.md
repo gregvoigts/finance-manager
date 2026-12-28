@@ -12,6 +12,7 @@ Anything left out is listed below.
 - `Umsaetze.dc.html` — Umsätze
 - `UmsatzDetail.dc.html` — Umsatz im Detail
 - `UmbuchungDetail.dc.html` — Umbuchung im Detail
+- `UmbuchungEinAuszug.dc.html` — Umbuchung, ein Auszug fehlt
 - `Monatsbericht.dc.html` — Monatsbericht
 - `Import.dc.html` — Import
 - `Konten.dc.html` — Konten

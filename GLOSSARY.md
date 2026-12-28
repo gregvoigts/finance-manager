@@ -32,6 +32,14 @@ _Avoid_: Booking, payment
 A single movement of money between two registered accounts. It is neither income nor expense and has no category.
 _Avoid_: Überweisung, which also covers payments to external counterparties
 
+**Income** (UI: Einnahme):
+A transaction whose top-level category, including its subcategories, has a surplus in the calendar month of the booking date, counted over the accounts being viewed. Without a category, a transaction that brings money in.
+_Avoid_: Incoming, which only describes the sign of an amount
+
+**Expense** (UI: Ausgabe):
+A transaction that is not income. A refund is therefore usually an expense with a positive amount, because it reduces the expenses of its category.
+_Avoid_: Outgoing, which only describes the sign of an amount
+
 **Counterparty** (UI: Gegenüber):
 The external person or organization on the other side of a transaction.
 
