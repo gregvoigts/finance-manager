@@ -22,7 +22,7 @@ public static class TransactionEndpoints
     /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
     /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient.
     /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
-    /// on the current threshold.
+    /// on the current threshold. Income and expenses are the same as in the monthly report.
     /// </summary>
     /// <param name="user">The logged-in user, who sees only their own entries.</param>
     /// <param name="db">The database.</param>
@@ -39,9 +39,12 @@ public static class TransactionEndpoints
     /// <param name="uncategorized">Whether to list only transactions without a category.</param>
     /// <param name="ai">Whether to list only transactions categorized by the AI.</param>
     /// <param name="uncertain">Whether to list only transactions whose AI categorization is uncertain.</param>
+    /// <param name="type">"income", "expense", "transfer" or null for all entries.</param>
     /// <param name="limit">The highest number of entries to return.</param>
-    /// <returns>The entries as Transactions and the number of all matches as Total.</returns>
-    private static async Task<object> ListAsync(
+    /// <returns>
+    /// The entries as Transactions and the number of all matches as Total, or a problem if the type is unknown.
+    /// </returns>
+    private static async Task<IResult> ListAsync(
         ClaimsPrincipal user,
         AppDbContext db,
         int[] accountId,
@@ -55,8 +58,14 @@ public static class TransactionEndpoints
         bool uncategorized = false,
         bool ai = false,
         bool uncertain = false,
+        string? type = null,
         int limit = 200)
     {
+        if (type is not (null or "income" or "expense" or "transfer"))
+        {
+            return Results.Problem("Diesen Typ gibt es nicht.", statusCode: 400);
+        }
+
         var userId = user.GetId();
         var threshold = await db.AiSettings
             .Where(settings => settings.UserId == userId)
@@ -86,13 +95,27 @@ public static class TransactionEndpoints
                 || (side.Movement.Sides.Count > 1 && either.Account.Name.ToLower().Contains(text))));
         }
 
+        if (type == "transfer")
+        {
+            sides = sides.Where(side => side.Movement.Sides.Count > 1);
+        }
+        else if (type is not null)
+        {
+            IQueryable<int> categorizedIncome = SelectCategorizedIncome(db.MovementSides.Where(side =>
+                side.Account.UserId == userId && (accountId.Length == 0 || accountId.Contains(side.AccountId))));
+            sides = sides.Where(side =>
+                side.Movement.Sides.Count == 1
+                && (side.Movement.CategoryId == null ? side.Amount > 0 : categorizedIncome.Contains(side.MovementId))
+                    == (type == "income"));
+        }
+
         // Lists a transfer once. The account decides only if the amount is zero.
         var matching = sides;
         sides = matching.Where(side => !matching.Any(other =>
             other.MovementId == side.MovementId
             && (other.Amount < side.Amount || (other.Amount == side.Amount && other.AccountId < side.AccountId))));
 
-        return new
+        return Results.Ok(new
         {
             Transactions = await sides
                 .OrderByDescending(side => side.BookingDate).ThenBy(side => side.MovementId)
@@ -122,7 +145,37 @@ public static class TransactionEndpoints
                 })
                 .ToListAsync(cancellationToken),
             Total = await sides.CountAsync(cancellationToken),
-        };
+        });
+    }
+
+    /// <summary>
+    /// Selects the categorized transactions that count as income: those whose top-level category, including its
+    /// subcategories, has a surplus in the calendar month of their booking date. Must agree with the monthly report.
+    /// </summary>
+    /// <param name="sides">
+    /// All sides in the selected accounts. No other filter may be applied, because it would change the sums.
+    /// </param>
+    /// <returns>The ids of the movements. All other categorized transactions are expenses.</returns>
+    private static IQueryable<int> SelectCategorizedIncome(IQueryable<MovementSide> sides)
+    {
+        var categorized = sides
+            .Where(side => side.Movement.Category != null)
+            .Select(side => new
+            {
+                side.MovementId,
+                side.Amount,
+                Month = new
+                {
+                    CategoryId = side.Movement.Category!.ParentId ?? side.Movement.Category.Id,
+                    side.BookingDate.Year,
+                    side.BookingDate.Month,
+                },
+            });
+        var surpluses = categorized
+            .GroupBy(side => side.Month)
+            .Where(month => month.Sum(side => side.Amount) > 0)
+            .Select(month => month.Key);
+        return categorized.Join(surpluses, side => side.Month, month => month, (side, _) => side.MovementId);
     }
 
     /// <summary>Records the user's choice; null removes the category.</summary>

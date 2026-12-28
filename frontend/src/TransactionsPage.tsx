@@ -24,7 +24,15 @@ const filterNames = [
   'uncategorized',
   'ai',
   'uncertain',
+  'type',
 ] as const
+
+/** The choices of the filter "Typ". Income and expenses are the same as in the monthly report. */
+const typeOptions = [
+  { value: 'income', label: 'Einnahmen' },
+  { value: 'expense', label: 'Ausgaben' },
+  { value: 'transfer', label: 'Umbuchungen' },
+]
 
 type FilterName = (typeof filterNames)[number]
 
@@ -243,20 +251,32 @@ export function TransactionsPage() {
             searchable
             clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Von"
-            type="date"
-            value={filterValue('from')}
-            onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+          <Select
+            flex="1 1 150px"
+            label="Typ"
+            placeholder="Alle Typen"
+            data={typeOptions}
+            value={filterValue('type') || null}
+            onChange={(type) => changeFilter({ type: type ?? '' })}
+            clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Bis"
-            type="date"
-            value={filterValue('to')}
-            onChange={(event) => changeFilter({ to: event.currentTarget.value })}
-          />
+          {/* Wraps as a pair, so that neither date stands alone on a line. */}
+          <Flex flex="2 1 306px" gap={16}>
+            <TextInput
+              flex="1 1 145px"
+              label="Von"
+              type="date"
+              value={filterValue('from')}
+              onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+            />
+            <TextInput
+              flex="1 1 145px"
+              label="Bis"
+              type="date"
+              value={filterValue('to')}
+              onChange={(event) => changeFilter({ to: event.currentTarget.value })}
+            />
+          </Flex>
         </Flex>
         <Group gap={10}>
           {(
