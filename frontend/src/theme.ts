@@ -78,6 +78,7 @@ export const theme = createTheme({
     sizes: {
       h1: { fontSize: '1.875rem', lineHeight: '2.75rem', fontWeight: '700' },
       h2: { fontSize: '1.1875rem', lineHeight: '1.3', fontWeight: '650' },
+      h3: { fontSize: '1rem', lineHeight: '1.35', fontWeight: '650' },
     },
   },
   defaultRadius: 10,

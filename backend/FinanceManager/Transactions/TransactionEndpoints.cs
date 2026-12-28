@@ -11,9 +11,12 @@ public static class TransactionEndpoints
 
     private record Selection(int[]? Ids);
 
+    /// <summary>Adds the endpoints that list, show, categorize and merge transactions.</summary>
+    /// <param name="api">The group of all endpoints that need a login.</param>
     public static void MapTransactions(this IEndpointRouteBuilder api)
     {
         api.MapGet("/transactions", ListAsync);
+        api.MapGet("/transactions/{id:int}", GetAsync);
         api.MapPut("/transactions/{id:int}/category", CategorizeAsync);
         api.MapPost("/transactions/merge", MergeAsync);
     }
@@ -70,10 +73,7 @@ public static class TransactionEndpoints
         }
 
         var userId = user.GetId();
-        var threshold = await db.AiSettings
-            .Where(settings => settings.UserId == userId)
-            .Select(settings => (int?)settings.ConfidenceThreshold)
-            .SingleOrDefaultAsync(cancellationToken) ?? AiSettings.DefaultConfidenceThreshold;
+        int threshold = await GetThresholdAsync(userId, db, cancellationToken);
         var sides = db.MovementSides.Where(side =>
             side.Account.UserId == userId
             && (accountId.Length == 0 || accountId.Contains(side.AccountId))
@@ -194,6 +194,64 @@ public static class TransactionEndpoints
             .Select(month => month.Key);
         return categorized.Join(surpluses, side => side.Month, month => month, (side, _) => side.MovementId);
     }
+
+    /// <summary>Returns everything known about one transaction or transfer.</summary>
+    /// <param name="id">The number of the entry.</param>
+    /// <param name="user">The logged-in user, who sees only their own entries.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>
+    /// The categorization and the Sides: one for a transaction, two for a transfer with the sender first. A side's
+    /// Original is null while no statement of its account has shown it. 404 if the user has no such entry.
+    /// </returns>
+    private static async Task<IResult> GetAsync(
+        int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        int userId = user.GetId();
+        int threshold = await GetThresholdAsync(userId, db, cancellationToken);
+        var details = await db.Movements
+            .Where(movement => movement.Id == id && movement.Sides.Any(side => side.Account.UserId == userId))
+            .Select(movement => new
+            {
+                movement.Id,
+                movement.CategoryId,
+                movement.CategorizedBy,
+                movement.Confidence,
+                Uncertain = movement.Confidence != null && movement.Confidence < threshold,
+                // As in the list, the account decides only if the amount is zero.
+                Sides = movement.Sides
+                    .OrderBy(side => side.Amount).ThenBy(side => side.AccountId)
+                    .Select(side => new
+                    {
+                        AccountName = side.Account.Name,
+                        AccountIban = side.Account.Iban,
+                        side.BookingDate,
+                        side.ValueDate,
+                        side.Pending,
+                        side.Amount,
+                        side.Counterparty,
+                        side.CounterpartyIban,
+                        side.Purpose,
+                        side.Original,
+                    })
+                    .ToList(),
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return details is null
+            ? Results.Problem("Diesen Umsatz gibt es nicht mehr.", statusCode: 404)
+            : Results.Ok(details);
+    }
+
+    /// <summary>Looks up below which confidence an AI categorization is uncertain.</summary>
+    /// <param name="userId">The user whose setting applies.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>The threshold in percent, the default one if the user has no AI settings.</returns>
+    private static async Task<int> GetThresholdAsync(int userId, AppDbContext db, CancellationToken cancellationToken) =>
+        await db.AiSettings
+            .Where(settings => settings.UserId == userId)
+            .Select(settings => (int?)settings.ConfidenceThreshold)
+            .SingleOrDefaultAsync(cancellationToken) ?? AiSettings.DefaultConfidenceThreshold;
 
     /// <summary>Records the user's choice; null removes the category.</summary>
     private static async Task<IResult> CategorizeAsync(
