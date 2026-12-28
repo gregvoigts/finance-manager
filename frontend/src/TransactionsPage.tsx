@@ -407,21 +407,23 @@ export function TransactionsPage() {
                       </Table.Td>
                       <Table.Td c="dimmed">{formatDate(transaction.bookingDate)}</Table.Td>
                       <Table.Th scope="row">
-                        <Text fw={600}>{transaction.transferAccountName ?? transaction.counterparty}</Text>
+                        <Text fw={600}>{nameOf(transaction)}</Text>
                         <Text size="xs" c="dimmed">
                           {transaction.purpose}
                         </Text>
                       </Table.Th>
-                      <Table.Td c="dimmed">{transaction.accountName}</Table.Td>
+                      <Table.Td c="dimmed">{accountsOf(transaction)}</Table.Td>
                       <Table.Td>
                         {transaction.transferAccountName === null ? (
                           <Categorization transaction={transaction} options={options} onAssign={assign} />
+                        ) : transaction.halfKnown ? (
+                          <Badge>Unvollständige Umbuchung</Badge>
                         ) : (
-                          <Badge>{transaction.halfKnown ? 'Unvollständige Umbuchung' : 'Umbuchung'}</Badge>
+                          <Text c="dimmed">Keine Kategorie</Text>
                         )}
                       </Table.Td>
                       <Table.Td className="amount">
-                        <Text fw={transaction.amount > 0 ? 750 : 500}>{formatSignedMoney(transaction.amount)}</Text>
+                        <Text fw={transaction.amountHasSign && transaction.amount > 0 ? 750 : 500}>{amountOf(transaction)}</Text>
                         {transaction.pending && (
                           <Text size="xs" c="dimmed">
                             Vorgemerkt
@@ -451,6 +453,32 @@ export function TransactionsPage() {
 }
 
 /**
+ * Names an entry as its row does.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The counterparty, or "Umbuchung" for a transfer.
+ */
+const nameOf = (entry: Transaction) => (entry.transferAccountName === null ? entry.counterparty : 'Umbuchung')
+
+/**
+ * Names the accounts of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The account, or both accounts of a transfer with the sender first.
+ */
+const accountsOf = (entry: Transaction) =>
+  entry.transferAccountName === null ? entry.accountName : `${entry.senderName} an ${entry.recipientName}`
+
+/**
+ * Formats the amount of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The amount with its sign, or without one for a transfer that is not seen from one of its accounts.
+ */
+const amountOf = (entry: Transaction) =>
+  entry.amountHasSign ? formatSignedMoney(entry.amount) : formatMoney(Math.abs(entry.amount))
+
+/**
  * Describes an entry in one line.
  *
  * @param entry - The transaction or transfer.
@@ -459,9 +487,9 @@ export function TransactionsPage() {
 const describe = (entry: Transaction) =>
   [
     formatDate(entry.bookingDate),
-    `${entry.accountName} – ${entry.transferAccountName ?? entry.counterparty}`,
+    `${accountsOf(entry)} – ${nameOf(entry)}`,
     entry.purpose,
-    formatMoney(entry.amount),
+    amountOf(entry),
   ].join(' · ')
 
 /** The content of a {@link Categorization}. */
