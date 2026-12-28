@@ -10,8 +10,10 @@ namespace FinanceManager.Import;
 /// <param name="sides">The account's sides of the movements that the rows can match, with all sides loaded.</param>
 public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<MovementSide> sides)
 {
+    /// <summary>How many days the booking dates of a transfer's two sides may be apart to recognize it.</summary>
+    public const int MaxTransferDays = 5;
+
     private const int MaxPendingDays = 10;
-    private const int MaxTransferDays = 5;
 
     /// <summary>The rows not matched so far, in the order of the file.</summary>
     public List<StatementRow> Rows { get; } = [.. rows];

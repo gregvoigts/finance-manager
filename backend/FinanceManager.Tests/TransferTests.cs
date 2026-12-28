@@ -370,6 +370,152 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(5, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// Checks that adding an IBAN merges a movement that both statements have shown if the dates are at most five days
+    /// apart, and that the user can still merge it otherwise.
+    /// </summary>
+    /// <param name="date">The booking date on "Sparen". On "Giro" it is December 10.</param>
+    /// <param name="merged">Whether the two entries become one.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData("05.12.26", true)]
+    [InlineData("15.12.26", true)]
+    [InlineData("04.12.26", false)]
+    [InlineData("16.12.26", false)]
+    public async Task Adding_an_iban_merges_a_movement_that_exists_twice_at_most_five_days_apart(
+        string date, bool merged)
+    {
+        HttpClient client = await CreateAccountsAsync();
+        byte[] giro = Giro(FromWithdrawals("10.12.26", "Entnahme"));
+        byte[] savings = Sparen(ToGiro(date, "Ausgang"));
+        await ImportAsync(client, giro);
+        await ImportAsync(client, savings);
+        Assert.Equal(2, (await ListAsync(client)).Length);
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        if (!merged)
+        {
+            Entry[] entries = await ListAsync(client);
+            Assert.Equal(2, entries.Length);
+            Assert.All(entries, entry => Assert.True(entry.HalfKnown));
+            await MergeAllAsync(client);
+        }
+
+        for (var repetition = 0; repetition < 2; repetition++)
+        {
+            Assert.False(Assert.Single(await ListAsync(client)).HalfKnown);
+            Entry giroSide = await SideAsync(client, "Giro");
+            Assert.Equal(
+                ("Entnahme", new DateOnly(2026, 12, 10), 100m),
+                (giroSide.Purpose, giroSide.BookingDate, giroSide.Amount));
+            Entry savingsSide = await SideAsync(client, "Sparen");
+            Assert.Equal(
+                ("Ausgang", DateOnly.ParseExact(date, "dd.MM.yy"), -100m),
+                (savingsSide.Purpose, savingsSide.BookingDate, savingsSide.Amount));
+            Overview overview = await GetOverviewAsync(client);
+            Assert.Equal([100, -100], overview.Accounts.Select(account => account.Balance));
+            Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+            Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
+        }
+    }
+
+    /// <summary>
+    /// Checks that the nearest dates of all possible pairs win, whatever the order of the entries, and that each entry
+    /// is used once.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_an_iban_merges_the_nearest_dates_first_and_uses_each_entry_once()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        // In the order of the rows, December 10 or 16 would take the partner that is nearer to another entry.
+        await ImportAsync(client, Giro(FromWithdrawals("10.12.26", "G10"), FromWithdrawals("13.12.26", "G13")));
+        await ImportAsync(client, Sparen(ToGiro("16.12.26", "S16"), ToGiro("14.12.26", "S14")));
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Entry[] giro = await SidesAsync(client, "Giro");
+        Entry[] savings = await SidesAsync(client, "Sparen");
+        Assert.Equal(3, giro.Length);
+        int complete = Assert.Single(giro, entry => !entry.HalfKnown).Id;
+        Assert.Equal("G13", giro.Single(entry => entry.Id == complete).Purpose);
+        Assert.Equal("S14", savings.Single(entry => entry.Id == complete).Purpose);
+    }
+
+    /// <summary>
+    /// Checks that a converted transaction is not merged with a half-known transfer of another amount, direction or
+    /// account, and that two half-known transfers that the new IBAN does not concern stay separate.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_an_iban_merges_nothing_that_differs_or_does_not_name_it()
+    {
+        const string Depot = "DE44500105175407324931";
+        HttpClient client = await CreateAccountsAsync();
+        await CreateAccountAsync(client, "Depot", Depot);
+        // At first six days apart, then only four, which an import does not reconsider.
+        await ImportAsync(client, Giro(ToSavings("20.12.26", "alt", Pending, "-30")));
+        await ImportAsync(
+            client,
+            Sparen(
+                FromGiro("26.12.26", "neu", amount: "30"),
+                FromGiro("10.12.26", "andere Richtung"),
+                Row("10.12.26", Booked, "E", "E", "anderer Betrag", "Ausgang", "-50", iban: Iban),
+                ToGiro("10.12.26", "anderes Konto", Depot)));
+        await ImportAsync(
+            client, Giro(ToSavings("22.12.26", "alt", amount: "-30"), FromWithdrawals("10.12.26", "Entnahme")));
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Entry[] entries = await ListAsync(client);
+        Assert.Equal(6, entries.Length);
+        Assert.All(entries, entry => Assert.True(entry.HalfKnown));
+    }
+
+    /// <summary>
+    /// Checks that a merged transfer of a booked and a pending side counts toward each account by its own status, and
+    /// that the pending side can still be booked.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_an_iban_keeps_the_status_of_each_merged_side()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(FromWithdrawals("10.12.26", status: Pending)));
+        await ImportAsync(client, Sparen(ToGiro("11.12.26")));
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Assert.True(Assert.Single(await ListAsync(client)).Pending);
+        Assert.Equal(
+            [(0, 100), (-100, -100)],
+            (await GetOverviewAsync(client)).Accounts.Select(account => (account.Balance, account.ProjectedBalance)));
+        Assert.Equal((0, 0, 1, 0, 0, 0), (await ImportAsync(client, Giro(FromWithdrawals("12.12.26")))).Counts);
+        Assert.False(Assert.Single(await ListAsync(client)).Pending);
+    }
+
+    /// <summary>
+    /// Checks that a transaction left over from a deleted account is not merged, because no statement of its own
+    /// account has shown it.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_the_iban_of_a_deleted_account_merges_nothing_no_statement_vouches_for()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await CreateAccountAsync(client, "Entnahmen", Withdrawals);
+        await ImportAsync(
+            client,
+            CreateForPeriod("01.12.2026 - 31.12.2026", Withdrawals, "01.12.2026", "0", ToGiro("10.12.26")));
+        await DeleteAsync(client, "Entnahmen");
+        await ImportAsync(client, Sparen(ToGiro("10.12.26")));
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Assert.Equal(2, (await ListAsync(client)).Length);
+    }
+
     /// <summary>Whichever comes first, the import or the new IBAN, the row ends up as a transfer.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
