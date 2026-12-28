@@ -7,7 +7,7 @@ Personal finance overview built from imported bank statements. The UI is German,
 ### Accounts
 
 **Account** (UI: Konto):
-A bank account owned by the user and registered in the app.
+A bank account owned by the user and registered in the app. It has any number of IBANs, all of equal standing, and shares none of them with another account.
 _Avoid_: Using "account" for a login or a counterparty's bank account
 
 **Reported Balance** (UI: gemeldeter Kontostand):
