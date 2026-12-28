@@ -20,7 +20,8 @@ public static class TransactionEndpoints
 
     /// <summary>
     /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
-    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient.
+    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient. Its
+    /// amount is to be shown with a sign only if AmountHasSign, which means that exactly one of its accounts is selected.
     /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
     /// on the current threshold.
     /// </summary>
@@ -28,7 +29,9 @@ public static class TransactionEndpoints
     /// <param name="db">The database.</param>
     /// <param name="accountId">The accounts whose entries are listed. Empty for all accounts.</param>
     /// <param name="cancellationToken">Cancels the queries.</param>
-    /// <param name="search">A part of a counterparty, purpose, IBAN or, for a transfer, account name.</param>
+    /// <param name="search">
+    /// A part of a counterparty, purpose, IBAN or, for a transfer, of an account name or the word "Umbuchung".
+    /// </param>
     /// <param name="from">The first booking date, or null for no limit.</param>
     /// <param name="to">The last booking date, or null for no limit.</param>
     /// <param name="pending">Whether to list only pending entries.</param>
@@ -78,12 +81,14 @@ public static class TransactionEndpoints
         {
             var text = search.Trim().ToLowerInvariant();
             var iban = Account.NormalizeIban(search);
-            // The list shows a transfer's other account as the counterparty, so its name is searched too.
+            // The list names a transfer "Umbuchung" and shows both accounts, so these are searched too.
+            bool namesTransfers = "umbuchung".Contains(text);
             sides = sides.Where(side => side.Movement.Sides.Any(either =>
                 either.Counterparty.ToLower().Contains(text)
                 || either.Purpose.ToLower().Contains(text)
                 || either.CounterpartyIban.Contains(iban)
-                || (side.Movement.Sides.Count > 1 && either.Account.Name.ToLower().Contains(text))));
+                || (side.Movement.Sides.Count > 1
+                    && (namesTransfers || either.Account.Name.ToLower().Contains(text)))));
         }
 
         // Lists a transfer once. The account decides only if the amount is zero.
@@ -106,6 +111,15 @@ public static class TransactionEndpoints
                         .Where(other => other.AccountId != side.AccountId)
                         .Select(other => other.Account.Name)
                         .FirstOrDefault(),
+                    // Null for a transaction, like the recipient. The order is the one that decides which side is listed.
+                    SenderName = side.Movement.Sides.Count == 1 ? null : side.Movement.Sides
+                        .OrderBy(either => either.Amount).ThenBy(either => either.AccountId)
+                        .Select(either => either.Account.Name)
+                        .First(),
+                    RecipientName = side.Movement.Sides.Count == 1 ? null : side.Movement.Sides
+                        .OrderByDescending(either => either.Amount).ThenByDescending(either => either.AccountId)
+                        .Select(either => either.Account.Name)
+                        .First(),
                     HalfKnown = side.Movement.Sides.Count > 1 && side.Movement.Sides.Any(either => either.Original == null),
                     side.BookingDate,
                     side.ValueDate,
@@ -113,6 +127,9 @@ public static class TransactionEndpoints
                     side.CounterpartyIban,
                     side.Purpose,
                     side.Amount,
+                    // A transfer has a direction only as seen from one of its accounts.
+                    AmountHasSign = side.Movement.Sides.Count == 1
+                        || side.Movement.Sides.Count(either => accountId.Contains(either.AccountId)) == 1,
                     // A transfer is final only when both sides are.
                     Pending = side.Movement.Sides.Any(either => either.Pending),
                     side.Movement.CategoryId,
