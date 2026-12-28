@@ -1,0 +1,110 @@
+using System.Net;
+using System.Net.Http.Json;
+using static FinanceManager.Tests.TestApi;
+using static FinanceManager.Tests.TestStatement;
+
+namespace FinanceManager.Tests;
+
+/// <summary>Everything known about one entry of the list.</summary>
+/// <param name="app">The app under test.</param>
+public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
+{
+    private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
+
+    /// <summary>One account's view of the entry. See the endpoint for the values.</summary>
+    /// <param name="AccountName">The account's name.</param>
+    /// <param name="AccountIban">The account's IBAN, or null without one.</param>
+    /// <param name="BookingDate">The booking date.</param>
+    /// <param name="ValueDate">The value date.</param>
+    /// <param name="Pending">Whether the bank has only announced the entry.</param>
+    /// <param name="Amount">The amount in euros, negative when money leaves the account.</param>
+    /// <param name="Counterparty">The counterparty's name.</param>
+    /// <param name="CounterpartyIban">The counterparty's IBAN, empty without one.</param>
+    /// <param name="Purpose">The purpose.</param>
+    /// <param name="Original">The statement row, or null without one.</param>
+    private record Side(
+        string AccountName, string? AccountIban, DateOnly BookingDate, DateOnly ValueDate, bool Pending, decimal Amount,
+        string Counterparty, string CounterpartyIban, string Purpose, string[]? Original);
+
+    /// <summary>The endpoint's answer.</summary>
+    /// <param name="Id">The entry's number.</param>
+    /// <param name="CategoryId">The category, or null without one.</param>
+    /// <param name="CategorizedBy">Who assigned the category, or null without one.</param>
+    /// <param name="Confidence">The AI's confidence in percent, or null.</param>
+    /// <param name="Uncertain">Whether the confidence is below the threshold.</param>
+    /// <param name="Sides">One side of a transaction, two of a transfer.</param>
+    private record Details(int Id, int? CategoryId, string? CategorizedBy, int? Confidence, bool Uncertain, Side[] Sides);
+
+    /// <summary>An entry of the list.</summary>
+    /// <param name="Id">The entry's number.</param>
+    private record Entry(int Id);
+
+    /// <summary>The list.</summary>
+    /// <param name="Transactions">Its entries.</param>
+    private record EntryList(Entry[] Transactions);
+
+    /// <summary>An error answer.</summary>
+    /// <param name="Detail">The message for the user.</param>
+    private record Problem(string Detail);
+
+    /// <summary>A transaction has one side with all values of its statement row and the user's category.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Transaction_is_returned_with_its_statement_row_and_category()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Giro", Iban);
+        int fun = await CreateCategoryAsync(client, "Freizeit");
+        await ImportAsync(client, Create(
+            "20.12.2026",
+            "0",
+            "\"10.12.26\";\"12.12.26\";\"Vorgemerkt\";\"Erika Beispiel\";\"Kino\";\"Film\";\"Ausgang\";" +
+            "\"DE89 3704 0044 0532 0130 00\";\"-1.009,50\";\"\";\"\";\"R 7\""));
+        await CategorizeAsync(client, "Film", fun);
+        int id = await GetOnlyIdAsync(client);
+
+        Details details = (await client.GetFromJsonAsync<Details>($"/api/transactions/{id}", _cancellationToken))!;
+
+        Assert.Equal(
+            (id, fun, "User", null, false),
+            (details.Id, details.CategoryId, details.CategorizedBy, details.Confidence, details.Uncertain));
+        Side side = Assert.Single(details.Sides);
+        Assert.Equal(
+            new Side(
+                "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), true, -1009.50m,
+                "Kino", "DE89370400440532013000", "Film", null),
+            side with { Original = null });
+        Assert.Equal(
+            [
+                "10.12.26", "12.12.26", "Vorgemerkt", "Erika Beispiel", "Kino", "Film", "Ausgang",
+                "DE89 3704 0044 0532 0130 00", "-1.009,50", "", "", "R 7",
+            ],
+            side.Original!);
+    }
+
+    /// <summary>The answer for another user's entry does not reveal that it exists.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Unknown_number_and_another_users_entry_are_refused_alike()
+    {
+        HttpClient owner = await app.LogInAsNewUserAsync();
+        await ImportAsync(owner, Create("20.12.2026", "0", Out("10.12.26", "Kino", "-9")), "Giro");
+        int foreignId = await GetOnlyIdAsync(owner);
+        HttpClient client = await app.LogInAsNewUserAsync();
+
+        foreach (int id in new[] { foreignId, int.MaxValue })
+        {
+            HttpResponseMessage response = await client.GetAsync($"/api/transactions/{id}", _cancellationToken);
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Problem? problem = await response.Content.ReadFromJsonAsync<Problem>(_cancellationToken);
+            Assert.Equal("Diesen Umsatz gibt es nicht mehr.", problem?.Detail);
+        }
+    }
+
+    /// <summary>Finds the number of the user's only entry.</summary>
+    /// <param name="client">The logged-in user.</param>
+    /// <returns>The number.</returns>
+    private async Task<int> GetOnlyIdAsync(HttpClient client) =>
+        (await client.GetFromJsonAsync<EntryList>("/api/transactions", _cancellationToken))!.Transactions.Single().Id;
+}

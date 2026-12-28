@@ -36,6 +36,12 @@ export function useCategories() {
   return { categories, error, reload }
 }
 
+/** An option of a category menu, as in a Mantine select. */
+export interface CategoryOption {
+  value: string
+  label: string
+}
+
 /**
  * Prepares categories for a menu that assigns one. Subcategories include their parent's name, so that a search for the
  * parent finds them too.
@@ -43,7 +49,7 @@ export function useCategories() {
  * @param categories - The categories, in the order of the menu.
  * @returns The options of a Mantine select, whose values are the categories' ids.
  */
-export const categoryOptions = (categories: Category[]) =>
+export const categoryOptions = (categories: Category[]): CategoryOption[] =>
   categories.map(({ id, name, parentId }) => {
     const parent = categories.find((category) => category.id === parentId)
     return { value: String(id), label: parent ? `${parent.name} › ${name}` : name }

@@ -43,6 +43,12 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((fun, "Ai", 70, false), Describe(entries["Film"]));
         Assert.Equal((fun, "User", null, false), Describe(entries["Bier"]));
         Assert.Equal((null, null, null, false), Describe(entries["Pass"]));
+        foreach (Entry entry in entries.Values)
+        {
+            Entry? details = await client.GetFromJsonAsync<Entry>($"/api/transactions/{entry.Id}", _cancellationToken);
+            Assert.Equal(Describe(entry), Describe(details!));
+        }
+
         Assert.Equal(["Film", "Tiere"], await PurposesAsync(client, "?ai=true"));
         Assert.Equal(["Tiere"], await PurposesAsync(client, "?uncertain=true"));
 
