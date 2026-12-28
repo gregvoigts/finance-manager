@@ -108,7 +108,7 @@ public static class TransactionEndpoints
             sides = sides.Where(side => side.Movement.Sides.Any(either =>
                 either.Counterparty.ToLower().Contains(text)
                 || either.Purpose.ToLower().Contains(text)
-                || either.CounterpartyIban.Contains(iban)
+                || either.CounterpartyIban!.Contains(iban)
                 || (side.Movement.Sides.Count > 1
                     && (namesTransfers || either.Account.Name.ToLower().Contains(text)))));
         }
@@ -161,7 +161,7 @@ public static class TransactionEndpoints
                     side.BookingDate,
                     side.ValueDate,
                     side.Counterparty,
-                    side.CounterpartyIban,
+                    CounterpartyIban = side.CounterpartyIban ?? "",
                     side.Purpose,
                     side.Amount,
                     // A transfer has a direction only as seen from one of its accounts.
@@ -296,7 +296,7 @@ public static class TransactionEndpoints
                         side.Pending,
                         side.Amount,
                         side.Counterparty,
-                        side.CounterpartyIban,
+                        CounterpartyIban = side.CounterpartyIban ?? "",
                         side.Purpose,
                         side.Original,
                     })

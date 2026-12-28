@@ -370,6 +370,125 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(5, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// Removing an IBAN reverts only the transfers that name it and that no statement of its account has shown.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Removing_an_iban_reverts_the_half_known_transfers_that_name_it()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+        byte[] giro = Giro(
+            FromWithdrawals("05.12.26", "vollständig"),
+            FromWithdrawals("20.12.26", "halb"),
+            FromWithdrawals("28.12.26", "bald", Pending),
+            ToSavings("12.12.26", "andere IBAN", amount: "-30"));
+        byte[] savings = Sparen(
+            ToGiro("06.12.26", "Ausgang"),
+            Row("13.12.26", Booked, "E", "E", "nur Sparen", "Ausgang", "-7", iban: Iban));
+        await ImportAsync(client, giro);
+        await ImportAsync(client, savings);
+        HttpClient stranger = await CreateAccountsAsync();
+        await AddIbanAsync(stranger, "Sparen", Withdrawals);
+        await ImportAsync(stranger, giro);
+
+        await RemoveIbanAsync(client, "Sparen", Withdrawals);
+
+        Entry[] entries = await ListAsync(client);
+        Assert.Equal(5, entries.Length);
+        Assert.Equal(
+            [("bald", "Giro", 100), ("halb", "Giro", 100)],
+            entries.Where(entry => entry.TransferAccountName is null)
+                .Select(entry => (entry.Purpose, entry.AccountName, entry.Amount)));
+        Assert.Equal(
+            ["bald", "halb"], (await ListAsync(client, "?uncategorized=true")).Select(entry => entry.Purpose));
+        // Giro: +100 + 100 - 30 + 7, then +100. Sparen: -100 + 30 - 7.
+        Assert.Equal(
+            [("Giro", 177, 277), ("Sparen", -77, -77)],
+            (await GetOverviewAsync(client)).Accounts
+                .Select(account => (account.Name, account.Balance, account.ProjectedBalance)));
+        Assert.All(await ListAsync(stranger), entry => Assert.NotNull(entry.TransferAccountName));
+
+        Assert.Equal((0, 4, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+        Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+        Assert.Equal(5, (await ListAsync(client)).Length);
+        Assert.All(await ListAsync(client), entry => Assert.NotNull(entry.TransferAccountName));
+    }
+
+    /// <summary>
+    /// Without its last IBAN, an account keeps its movements but is neither recognized by its statement nor as the
+    /// other side of a new transfer.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Account_whose_last_iban_was_removed_behaves_like_one_without()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26")));
+        await ImportAsync(client, Sparen(FromGiro("11.12.26"), In("12.12.26", "Bank", "1")));
+
+        await RemoveIbanAsync(client, "Sparen", Savings);
+
+        HttpResponseMessage unknown = await PostStatementAsync(client, Sparen());
+        Assert.Contains(Savings, await unknown.Content.ReadAsStringAsync(_cancellationToken));
+        Assert.Equal((1, 0, 0, 0, 0, 0), (await ImportAsync(client, Giro(ToSavings("20.12.26")))).Counts);
+        Assert.Equal(3, (await ListAsync(client)).Length);
+        Assert.Equal([-200m, 101m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
+    }
+
+    /// <summary>
+    /// A half-known transfer with an account that has no IBAN is not completed by a row without one, which says nothing
+    /// about where the money comes from.
+    /// </summary>
+    /// <param name="deleted">Whether the account without an IBAN is deleted before the import.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Row_without_an_iban_does_not_complete_a_transfer_with_an_account_without_one(bool deleted)
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Giro", Iban);
+        await CreateAccountAsync(client, "Sparen", Withdrawals);
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Sparrate")));
+        await RemoveIbanAsync(client, "Giro", Iban);
+        await AddIbanAsync(client, "Sparen", Savings);
+        if (deleted)
+        {
+            await DeleteAsync(client, "Giro");
+        }
+
+        Summary summary = await ImportAsync(
+            client, Sparen(Row("11.12.26", Booked, "Bank", "E", "Bonus", "Eingang", "100", iban: "")));
+
+        Assert.Equal((1, 0, 0, 0, 0, 0), summary.Counts);
+        Assert.Equal(["Bonus", "Sparrate"], (await SidesAsync(client, "Sparen")).Select(entry => entry.Purpose));
+    }
+
+    /// <summary>
+    /// A transfer merged by hand whose pending side was dropped is completed by a row without an IBAN if the dropped
+    /// one had none either.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Row_without_an_iban_completes_a_merged_transfer_whose_row_had_none()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(
+            Row("20.12.26", Pending, "E", "Tagesgeld", "angekündigt", "Ausgang", "-100", iban: "")));
+        await ImportAsync(client, Sparen(In("20.12.26", "Erika", "100", "Eingang")));
+        await MergeAllAsync(client);
+        await ImportAsync(client, Giro());
+
+        Summary summary = await ImportAsync(
+            client, Giro(Row("22.12.26", Booked, "E", "Tagesgeld", "gebucht", "Ausgang", "-100", iban: "")));
+
+        Assert.Equal((0, 0, 0, 0, 1, 0), summary.Counts);
+        await AssertStateAsync(client, giro: ("2026-12-22", false), savings: ("2026-12-20", false));
+    }
+
     /// <summary>Whichever comes first, the import or the new IBAN, the row ends up as a transfer.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
@@ -1061,6 +1180,14 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     /// <returns>A task that fails if the IBAN is refused.</returns>
     private async Task AddIbanAsync(HttpClient client, string accountName, string iban) =>
         (await PostIbanAsync(client, await GetIdAsync(client, accountName), iban)).EnsureSuccessStatusCode();
+
+    /// <summary>Removes an IBAN from an account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <param name="iban">The IBAN.</param>
+    /// <returns>A task that fails if the account does not have the IBAN.</returns>
+    private async Task RemoveIbanAsync(HttpClient client, string accountName, string iban) =>
+        (await DeleteIbanAsync(client, await GetIdAsync(client, accountName), iban)).EnsureSuccessStatusCode();
 
     private async Task<Deletion> GetDeletionAsync(HttpClient client, string accountName) =>
         (await client.GetFromJsonAsync<Deletion>(

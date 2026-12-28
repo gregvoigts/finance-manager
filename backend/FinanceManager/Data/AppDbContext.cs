@@ -24,12 +24,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     /// <summary>
     /// Begins a transaction that waits for the user's other ones begun here, so that these run one at a time: imports,
-    /// merges, creating and deleting accounts, adding IBANs, reporting balances, and all changes to categories and
-    /// categorizations.
+    /// merges, creating and deleting accounts, adding and removing IBANs, reporting balances, and all changes to
+    /// categories and categorizations.
     /// </summary>
+    /// <param name="userId">The user whose data the transaction reads or changes.</param>
+    /// <param name="cancellationToken">Cancels waiting.</param>
+    /// <returns>The transaction, which is undone if it is disposed before it is committed.</returns>
     public async Task<IDbContextTransaction> BeginExclusiveAsync(int userId, CancellationToken cancellationToken)
     {
-        var transaction = await Database.BeginTransactionAsync(cancellationToken);
+        IDbContextTransaction transaction = await Database.BeginTransactionAsync(cancellationToken);
         await Database.ExecuteSqlAsync(
             $"""SELECT 1 FROM "Users" WHERE "Id" = {userId} FOR NO KEY UPDATE""", cancellationToken);
         return transaction;

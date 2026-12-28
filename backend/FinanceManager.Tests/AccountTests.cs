@@ -191,6 +191,57 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal([Iban], (await GetOverviewAsync(client)).Accounts.SelectMany(account => account.Ibans));
     }
 
+    /// <summary>Every IBAN can be removed, the last one included, and then belongs to no account.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Removed_ibans_can_be_added_again_to_the_same_or_another_account()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Girokonto", Iban);
+        await CreateAccountAsync(client, "Tagesgeld", SecondIban);
+        int[] ids = [.. (await GetOverviewAsync(client)).Accounts.Select(account => account.Id)];
+        Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(client, ids[0], ThirdIban)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteIbanAsync(client, ids[0], Iban)).StatusCode);
+        await AssertIbansAsync([ThirdIban], [SecondIban]);
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteIbanAsync(client, ids[0], ThirdIban)).StatusCode);
+        await AssertIbansAsync([], [SecondIban]);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(client, ids[0], ThirdIban)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(client, ids[1], Iban)).StatusCode);
+        await AssertIbansAsync([ThirdIban], [SecondIban, Iban]);
+
+        /// <summary>Checks the IBANs of both accounts.</summary>
+        /// <param name="first">The expected IBANs of "Girokonto".</param>
+        /// <param name="second">The expected IBANs of "Tagesgeld".</param>
+        /// <returns>A task that ends with the check.</returns>
+        async Task AssertIbansAsync(string[] first, string[] second) =>
+            Assert.Equal([first, second], (await GetOverviewAsync(client)).Accounts.Select(account => account.Ibans));
+    }
+
+    /// <summary>
+    /// An IBAN that the account does not have cannot be removed, even if another account has it, nor can one of an
+    /// account that the user does not have.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Iban_that_cannot_be_removed_is_refused_and_changes_nothing()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Girokonto", Iban);
+        await CreateAccountAsync(client, "Tagesgeld", SecondIban);
+        Account[] accounts = (await GetOverviewAsync(client)).Accounts;
+        int id = accounts.Single(account => account.Name == "Girokonto").Id;
+        HttpClient other = await app.LogInAsNewUserAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteIbanAsync(client, id, ThirdIban)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteIbanAsync(client, id, SecondIban)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteIbanAsync(client, int.MaxValue, Iban)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteIbanAsync(other, id, Iban)).StatusCode);
+
+        Assert.Equivalent(accounts, (await GetOverviewAsync(client)).Accounts, strict: true);
+    }
+
     /// <summary>Another user's account is neither listed nor changed, as if it did not exist.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]

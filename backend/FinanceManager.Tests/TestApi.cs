@@ -52,6 +52,14 @@ public static class TestApi
     public static Task<HttpResponseMessage> PostIbanAsync(HttpClient client, int accountId, string? iban) =>
         client.PostAsJsonAsync($"/api/accounts/{accountId}/ibans", new { iban }, CancellationToken);
 
+    /// <summary>Asks to remove an IBAN from an account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountId">The number of the account.</param>
+    /// <param name="iban">The IBAN in any spelling.</param>
+    /// <returns>The answer, which can be a refusal.</returns>
+    public static Task<HttpResponseMessage> DeleteIbanAsync(HttpClient client, int accountId, string iban) =>
+        client.DeleteAsync($"/api/accounts/{accountId}/ibans/{Uri.EscapeDataString(iban)}", CancellationToken);
+
     public static Task<HttpResponseMessage> PostBalanceAsync(HttpClient client, int accountId, decimal balance, string balanceDate) =>
         client.PostAsJsonAsync($"/api/accounts/{accountId}/balances", new { balance, balanceDate }, CancellationToken);
 

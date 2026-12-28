@@ -33,6 +33,7 @@ public static class AccountEndpoints
         api.MapDelete("/accounts/{id:int}", DeleteAsync);
         api.MapPost("/accounts/{id:int}/balances", ReportBalanceAsync);
         api.MapPost("/accounts/{id:int}/ibans", AddIbanAsync);
+        api.MapDelete("/accounts/{id:int}/ibans/{iban}", RemoveIbanAsync);
     }
 
     /// <summary>
@@ -245,6 +246,41 @@ public static class AccountEndpoints
 
         await db.SaveChangesAsync(cancellationToken);
         return null;
+    }
+
+    /// <summary>
+    /// Removes an IBAN from an account. Transfers whose other side names it become transactions of the other account
+    /// without a category, unless a statement of this account has shown them too.
+    /// </summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="iban">The IBAN in any spelling.</param>
+    /// <param name="user">The logged-in user, who can change only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is changed.</param>
+    /// <returns>204, or 404 if the user has no such account or the account does not have the IBAN.</returns>
+    private static async Task<IResult> RemoveIbanAsync(
+        int id, string iban, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        string removed = Account.NormalizeIban(iban);
+        int userId = user.GetId();
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        int deleted = await db.AccountIbans
+            .Where(known => known.AccountId == id && known.UserId == userId && known.Iban == removed)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (deleted == 0)
+        {
+            return Results.Problem("Dieses Konto hat diese IBAN nicht.", statusCode: 404);
+        }
+
+        // Without this side, the transfer is a transaction. It has no category, because no transfer has one.
+        await db.MovementSides
+            .Where(side => side.AccountId == id
+                && side.Account.UserId == userId
+                && side.Original == null
+                && side.Movement.Sides.Any(other => other.AccountId != id && other.CounterpartyIban == removed))
+            .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> RenameAsync(

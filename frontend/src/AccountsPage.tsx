@@ -9,7 +9,7 @@ type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Accoun
 
 /**
  * Lists the accounts with their IBANs and their newest reported balance. The user can create, rename and
- * delete them, add IBANs and report balances.
+ * delete them, add and remove IBANs and report balances.
  *
  * @returns The page.
  */
@@ -173,7 +173,7 @@ interface IbanManagerProps {
 }
 
 /**
- * Shows the IBANs of an account and adds further ones.
+ * Shows the IBANs of an account, adds further ones and removes them after a confirmation.
  *
  * @param props - The account and what follows.
  * @returns The content of the dialog.
@@ -182,29 +182,50 @@ function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
   const [iban, setIban] = useState('')
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  // The IBAN that the user is asked about.
+  const [removing, setRemoving] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
+  const removeButton = useRef<HTMLButtonElement>(null)
   const shownError = error ?? loadError
 
   /**
-   * Adds the entered IBAN and empties the field for the next one, or shows why that failed.
+   * Makes a change and loads the accounts again, or shows why that failed.
    *
-   * @param event - The form's submit event.
+   * @param change - Sends the change to the backend. Rejects with a message for the user.
    */
-  async function add(event: FormEvent) {
-    event.preventDefault()
-    // The button loses the focus while it is disabled.
+  async function save(change: () => Promise<void>) {
+    // The button loses the focus while it is disabled, or disappears.
     input.current?.focus()
     setBusy(true)
     setError(undefined)
     try {
-      await api(`/accounts/${account.id}/ibans`, 'POST', { iban })
-      setIban('')
+      await change()
       await onChanged()
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBusy(false)
+      setRemoving(undefined)
     }
+  }
+
+  /**
+   * Adds the entered IBAN and empties the field for the next one.
+   *
+   * @param event - The form's submit event.
+   */
+  function add(event: FormEvent) {
+    event.preventDefault()
+    void save(async () => {
+      await api(`/accounts/${account.id}/ibans`, 'POST', { iban })
+      setIban('')
+    })
+  }
+
+  /** Closes the confirmation and returns the focus to the button that opened it. */
+  function cancelRemoval() {
+    setRemoving(undefined)
+    removeButton.current?.focus()
   }
 
   return (
@@ -215,11 +236,46 @@ function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
         ) : (
           <List listStyleType="none" spacing={8}>
             {account.ibans.map((known) => (
-              <List.Item key={known}>{formatIban(known)}</List.Item>
+              <List.Item key={known} styles={{ itemWrapper: { width: '100%' }, itemLabel: { width: '100%' } }}>
+                <Group justify="space-between" gap={8}>
+                  {formatIban(known)}
+                  <Button
+                    ref={known === removing ? removeButton : undefined}
+                    variant="subtle"
+                    color="red"
+                    size="compact-sm"
+                    aria-label={`IBAN ${formatIban(known)} entfernen`}
+                    onClick={() => setRemoving(known)}
+                    disabled={busy}
+                  >
+                    Entfernen
+                  </Button>
+                </Group>
+              </List.Item>
             ))}
           </List>
         )}
       </div>
+      {removing && (
+        <Stack key={removing} role="group" aria-labelledby="iban-removal" className="panel" gap={12}>
+          <Text id="iban-removal">
+            IBAN {formatIban(removing)} entfernen? Unvollständige Umbuchungen mit dieser IBAN werden zu Umsätzen ohne
+            Kategorie.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={cancelRemoval} disabled={busy} autoFocus>
+              Abbrechen
+            </Button>
+            <Button
+              color="red"
+              onClick={() => save(() => api(`/accounts/${account.id}/ibans/${removing}`, 'DELETE'))}
+              loading={busy}
+            >
+              IBAN entfernen
+            </Button>
+          </Group>
+        </Stack>
+      )}
       <Flex component="form" onSubmit={add} wrap="wrap" gap={16} align="flex-end">
         <TextInput
           ref={input}

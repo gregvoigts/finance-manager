@@ -170,7 +170,6 @@ namespace FinanceManager.Data.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("CounterpartyIban")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.PrimitiveCollection<string[]>("Original")

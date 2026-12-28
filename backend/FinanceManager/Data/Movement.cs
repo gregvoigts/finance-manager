@@ -62,8 +62,11 @@ public class MovementSide
 
     public required string Counterparty { get; set; }
 
-    /// <summary>Normalized like <see cref="AccountIban.Iban"/>; empty if the statement names none.</summary>
-    public required string CounterpartyIban { get; set; }
+    /// <summary>
+    /// Normalized like <see cref="AccountIban.Iban"/>; empty if the statement names none. Null for an unknown side whose
+    /// other account had no IBAN, because no row, not even one without an IBAN, may be taken for that side by its IBAN.
+    /// </summary>
+    public required string? CounterpartyIban { get; set; }
 
     public required string Purpose { get; set; }
 
@@ -85,7 +88,7 @@ public class MovementSide
             Account = account,
             Counterparty = "",
             // This account's statement will name the same IBAN, so that its row finds this side.
-            CounterpartyIban = known.Account.Ibans.MinBy(iban => iban.Id)?.Iban ?? "",
+            CounterpartyIban = known.Account.Ibans.MinBy(iban => iban.Id)?.Iban,
             Purpose = "",
         };
         side.Mirror(known);
