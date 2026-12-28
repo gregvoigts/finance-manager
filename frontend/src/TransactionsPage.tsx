@@ -31,7 +31,15 @@ const filterNames = [
   'uncategorized',
   'ai',
   'uncertain',
+  'type',
 ] as const
+
+/** The choices of the filter "Typ". Income and expenses are the same as in the monthly report. */
+const typeOptions = [
+  { value: 'income', label: 'Einnahmen' },
+  { value: 'expense', label: 'Ausgaben' },
+  { value: 'transfer', label: 'Umbuchungen' },
+]
 
 type FilterName = (typeof filterNames)[number]
 
@@ -298,20 +306,32 @@ export function TransactionsPage() {
             searchable
             clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Von"
-            type="date"
-            value={filterValue('from')}
-            onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+          <Select
+            flex="1 1 150px"
+            label="Typ"
+            placeholder="Alle Typen"
+            data={typeOptions}
+            value={filterValue('type') || null}
+            onChange={(type) => changeFilter({ type: type ?? '' })}
+            clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Bis"
-            type="date"
-            value={filterValue('to')}
-            onChange={(event) => changeFilter({ to: event.currentTarget.value })}
-          />
+          {/* Wraps as a pair, so that neither date stands alone on a line. */}
+          <Flex flex="2 1 306px" gap={16}>
+            <TextInput
+              flex="1 1 145px"
+              label="Von"
+              type="date"
+              value={filterValue('from')}
+              onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+            />
+            <TextInput
+              flex="1 1 145px"
+              label="Bis"
+              type="date"
+              value={filterValue('to')}
+              onChange={(event) => changeFilter({ to: event.currentTarget.value })}
+            />
+          </Flex>
         </Flex>
         <Group gap={10}>
           {(
@@ -464,31 +484,33 @@ export function TransactionsPage() {
                           <UnstyledButton
                             id={`entry-${transaction.id}`}
                             className="rowButton"
-                            aria-label={`${transaction.counterparty}, ${formatSignedMoney(transaction.amount)}, Details`}
+                            aria-label={`${transaction.counterparty}, ${amountOf(transaction)}, Details`}
                             aria-expanded={transaction.id === openId}
                             onClick={() => openEntry(transaction.id)}
                           >
                             {transaction.counterparty}
                           </UnstyledButton>
                         ) : (
-                          <Text fw={600}>{transaction.transferAccountName}</Text>
+                          <Text fw={600}>{nameOf(transaction)}</Text>
                         )}
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-                          {openId === null ? transaction.purpose : describeCategory(transaction, options)}
+                          {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
                         </Text>
                       </Table.Th>
                       <Table.Td c="dimmed" className="wide">
-                        {transaction.accountName}
+                        {accountsOf(transaction)}
                       </Table.Td>
                       <Table.Td className="wide">
                         {transaction.transferAccountName === null ? (
                           <Categorization transaction={transaction} options={options} onAssign={assign} />
+                        ) : transaction.halfKnown ? (
+                          <Badge>Unvollständige Umbuchung</Badge>
                         ) : (
-                          <Badge>{transaction.halfKnown ? 'Unvollständige Umbuchung' : 'Umbuchung'}</Badge>
+                          <Text c="dimmed">Keine Kategorie</Text>
                         )}
                       </Table.Td>
                       <Table.Td className="amount">
-                        <Text fw={transaction.amount > 0 ? 750 : 500}>{formatSignedMoney(transaction.amount)}</Text>
+                        <Text fw={transaction.amountHasSign && transaction.amount > 0 ? 750 : 500}>{amountOf(transaction)}</Text>
                         {transaction.pending && (
                           <Text size="xs" c="dimmed">
                             Vorgemerkt
@@ -552,6 +574,32 @@ export function TransactionsPage() {
 }
 
 /**
+ * Names an entry as its row does.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The counterparty, or "Umbuchung" for a transfer.
+ */
+const nameOf = (entry: Transaction) => (entry.transferAccountName === null ? entry.counterparty : 'Umbuchung')
+
+/**
+ * Names the accounts of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The account, or both accounts of a transfer with the sender first.
+ */
+const accountsOf = (entry: Transaction) =>
+  entry.transferAccountName === null ? entry.accountName : `${entry.senderName} an ${entry.recipientName}`
+
+/**
+ * Formats the amount of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The amount with its sign, or without one for a transfer that is not seen from one of its accounts.
+ */
+const amountOf = (entry: Transaction) =>
+  entry.amountHasSign ? formatSignedMoney(entry.amount) : formatMoney(Math.abs(entry.amount))
+
+/**
  * Describes an entry in one line.
  *
  * @param entry - The transaction or transfer.
@@ -560,21 +608,21 @@ export function TransactionsPage() {
 const describe = (entry: Transaction) =>
   [
     formatDate(entry.bookingDate),
-    `${entry.accountName} – ${entry.transferAccountName ?? entry.counterparty}`,
+    `${accountsOf(entry)} – ${nameOf(entry)}`,
     entry.purpose,
-    formatMoney(entry.amount),
+    amountOf(entry),
   ].join(' · ')
 
 /**
- * Describes an entry's category for the compact list, which has no column for it.
+ * Describes an entry below its name in the compact list, which has no columns for the account and category.
  *
  * @param entry - The transaction or transfer.
  * @param options - The names of all categories.
- * @returns The category's name, with the confidence if the AI is uncertain, or what kind of transfer it is.
+ * @returns The category's name, with the confidence if the AI is uncertain, or the accounts of a transfer.
  */
-function describeCategory(entry: Transaction, options: CategoryOption[]) {
+function describeCompactly(entry: Transaction, options: CategoryOption[]) {
   if (entry.transferAccountName !== null) {
-    return entry.halfKnown ? 'Unvollständige Umbuchung' : 'Umbuchung'
+    return accountsOf(entry)
   }
   if (entry.categoryId === null) {
     return 'Ohne Kategorie'

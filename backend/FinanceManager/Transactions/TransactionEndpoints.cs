@@ -23,15 +23,18 @@ public static class TransactionEndpoints
 
     /// <summary>
     /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
-    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient.
+    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient. Its
+    /// amount is to be shown with a sign only if AmountHasSign, which means that exactly one of its accounts is selected.
     /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
-    /// on the current threshold.
+    /// on the current threshold. Income and expenses are the same as in the monthly report.
     /// </summary>
     /// <param name="user">The logged-in user, who sees only their own entries.</param>
     /// <param name="db">The database.</param>
     /// <param name="accountId">The accounts whose entries are listed. Empty for all accounts.</param>
     /// <param name="cancellationToken">Cancels the queries.</param>
-    /// <param name="search">A part of a counterparty, purpose, IBAN or, for a transfer, account name.</param>
+    /// <param name="search">
+    /// A part of a counterparty, purpose, IBAN or, for a transfer, of an account name or the word "Umbuchung".
+    /// </param>
     /// <param name="from">The first booking date, or null for no limit.</param>
     /// <param name="to">The last booking date, or null for no limit.</param>
     /// <param name="pending">Whether to list only pending entries.</param>
@@ -42,9 +45,12 @@ public static class TransactionEndpoints
     /// <param name="uncategorized">Whether to list only transactions without a category.</param>
     /// <param name="ai">Whether to list only transactions categorized by the AI.</param>
     /// <param name="uncertain">Whether to list only transactions whose AI categorization is uncertain.</param>
+    /// <param name="type">"income", "expense", "transfer" or null for all entries.</param>
     /// <param name="limit">The highest number of entries to return.</param>
-    /// <returns>The entries as Transactions and the number of all matches as Total.</returns>
-    private static async Task<object> ListAsync(
+    /// <returns>
+    /// The entries as Transactions and the number of all matches as Total, or a problem if the type is unknown.
+    /// </returns>
+    private static async Task<IResult> ListAsync(
         ClaimsPrincipal user,
         AppDbContext db,
         int[] accountId,
@@ -58,8 +64,14 @@ public static class TransactionEndpoints
         bool uncategorized = false,
         bool ai = false,
         bool uncertain = false,
+        string? type = null,
         int limit = 200)
     {
+        if (type is not (null or "income" or "expense" or "transfer"))
+        {
+            return Results.Problem("Diesen Typ gibt es nicht.", statusCode: 400);
+        }
+
         var userId = user.GetId();
         int threshold = await GetThresholdAsync(userId, db, cancellationToken);
         var sides = db.MovementSides.Where(side =>
@@ -78,12 +90,28 @@ public static class TransactionEndpoints
         {
             var text = search.Trim().ToLowerInvariant();
             var iban = Account.NormalizeIban(search);
-            // The list shows a transfer's other account as the counterparty, so its name is searched too.
+            // The list names a transfer "Umbuchung" and shows both accounts, so these are searched too.
+            bool namesTransfers = "umbuchung".Contains(text);
             sides = sides.Where(side => side.Movement.Sides.Any(either =>
                 either.Counterparty.ToLower().Contains(text)
                 || either.Purpose.ToLower().Contains(text)
                 || either.CounterpartyIban.Contains(iban)
-                || (side.Movement.Sides.Count > 1 && either.Account.Name.ToLower().Contains(text))));
+                || (side.Movement.Sides.Count > 1
+                    && (namesTransfers || either.Account.Name.ToLower().Contains(text)))));
+        }
+
+        if (type == "transfer")
+        {
+            sides = sides.Where(side => side.Movement.Sides.Count > 1);
+        }
+        else if (type is not null)
+        {
+            IQueryable<int> categorizedIncome = SelectCategorizedIncome(db.MovementSides.Where(side =>
+                side.Account.UserId == userId && (accountId.Length == 0 || accountId.Contains(side.AccountId))));
+            sides = sides.Where(side =>
+                side.Movement.Sides.Count == 1
+                && (side.Movement.CategoryId == null ? side.Amount > 0 : categorizedIncome.Contains(side.MovementId))
+                    == (type == "income"));
         }
 
         // Lists a transfer once. The account decides only if the amount is zero.
@@ -92,7 +120,7 @@ public static class TransactionEndpoints
             other.MovementId == side.MovementId
             && (other.Amount < side.Amount || (other.Amount == side.Amount && other.AccountId < side.AccountId))));
 
-        return new
+        return Results.Ok(new
         {
             Transactions = await sides
                 .OrderByDescending(side => side.BookingDate).ThenBy(side => side.MovementId)
@@ -106,6 +134,15 @@ public static class TransactionEndpoints
                         .Where(other => other.AccountId != side.AccountId)
                         .Select(other => other.Account.Name)
                         .FirstOrDefault(),
+                    // Null for a transaction, like the recipient. The order is the one that decides which side is listed.
+                    SenderName = side.Movement.Sides.Count == 1 ? null : side.Movement.Sides
+                        .OrderBy(either => either.Amount).ThenBy(either => either.AccountId)
+                        .Select(either => either.Account.Name)
+                        .First(),
+                    RecipientName = side.Movement.Sides.Count == 1 ? null : side.Movement.Sides
+                        .OrderByDescending(either => either.Amount).ThenByDescending(either => either.AccountId)
+                        .Select(either => either.Account.Name)
+                        .First(),
                     HalfKnown = side.Movement.Sides.Count > 1 && side.Movement.Sides.Any(either => either.Original == null),
                     side.BookingDate,
                     side.ValueDate,
@@ -113,6 +150,9 @@ public static class TransactionEndpoints
                     side.CounterpartyIban,
                     side.Purpose,
                     side.Amount,
+                    // A transfer has a direction only as seen from one of its accounts.
+                    AmountHasSign = side.Movement.Sides.Count == 1
+                        || side.Movement.Sides.Count(either => accountId.Contains(either.AccountId)) == 1,
                     // A transfer is final only when both sides are.
                     Pending = side.Movement.Sides.Any(either => either.Pending),
                     side.Movement.CategoryId,
@@ -122,7 +162,37 @@ public static class TransactionEndpoints
                 })
                 .ToListAsync(cancellationToken),
             Total = await sides.CountAsync(cancellationToken),
-        };
+        });
+    }
+
+    /// <summary>
+    /// Selects the categorized transactions that count as income: those whose top-level category, including its
+    /// subcategories, has a surplus in the calendar month of their booking date. Must agree with the monthly report.
+    /// </summary>
+    /// <param name="sides">
+    /// All sides in the selected accounts. No other filter may be applied, because it would change the sums.
+    /// </param>
+    /// <returns>The ids of the movements. All other categorized transactions are expenses.</returns>
+    private static IQueryable<int> SelectCategorizedIncome(IQueryable<MovementSide> sides)
+    {
+        var categorized = sides
+            .Where(side => side.Movement.Category != null)
+            .Select(side => new
+            {
+                side.MovementId,
+                side.Amount,
+                Month = new
+                {
+                    CategoryId = side.Movement.Category!.ParentId ?? side.Movement.Category.Id,
+                    side.BookingDate.Year,
+                    side.BookingDate.Month,
+                },
+            });
+        var surpluses = categorized
+            .GroupBy(side => side.Month)
+            .Where(month => month.Sum(side => side.Amount) > 0)
+            .Select(month => month.Key);
+        return categorized.Join(surpluses, side => side.Month, month => month, (side, _) => side.MovementId);
     }
 
     /// <summary>Returns everything known about one transaction or transfer.</summary>
