@@ -19,6 +19,7 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
     /// <summary>One account's view of the entry. See the endpoint for the values.</summary>
+    /// <param name="AccountId">The account's number.</param>
     /// <param name="AccountName">The account's name.</param>
     /// <param name="AccountIban">The account's IBAN, or null without one.</param>
     /// <param name="BookingDate">The booking date.</param>
@@ -30,8 +31,8 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="Purpose">The purpose.</param>
     /// <param name="Original">The statement row, or null without one.</param>
     private record Side(
-        string AccountName, string? AccountIban, DateOnly BookingDate, DateOnly ValueDate, bool Pending, decimal Amount,
-        string Counterparty, string CounterpartyIban, string Purpose, string[]? Original);
+        int AccountId, string AccountName, string? AccountIban, DateOnly BookingDate, DateOnly ValueDate, bool Pending,
+        decimal Amount, string Counterparty, string CounterpartyIban, string Purpose, string[]? Original);
 
     /// <summary>The endpoint's answer.</summary>
     /// <param name="Id">The entry's number.</param>
@@ -40,7 +41,8 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="Confidence">The AI's confidence in percent, or null.</param>
     /// <param name="Uncertain">Whether the confidence is below the threshold.</param>
     /// <param name="Sides">One side of a transaction, two of a transfer.</param>
-    private record Details(int Id, int? CategoryId, string? CategorizedBy, int? Confidence, bool Uncertain, Side[] Sides);
+    private record Details(
+        int Id, int? CategoryId, string? CategorizedBy, int? Confidence, bool Uncertain, Side[] Sides);
 
     /// <summary>An entry of the list.</summary>
     /// <param name="Id">The entry's number.</param>
@@ -49,6 +51,15 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <summary>The list.</summary>
     /// <param name="Transactions">Its entries.</param>
     private record EntryList(Entry[] Transactions);
+
+    /// <summary>An account of the user.</summary>
+    /// <param name="Id">The account's number.</param>
+    /// <param name="Name">The account's name.</param>
+    private record Account(int Id, string Name);
+
+    /// <summary>All accounts of the user.</summary>
+    /// <param name="Accounts">The accounts.</param>
+    private record Overview(Account[] Accounts);
 
     /// <summary>An error answer.</summary>
     /// <param name="Detail">The message for the user.</param>
@@ -78,7 +89,7 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
         Side side = Assert.Single(details.Sides);
         Assert.Equal(
             new Side(
-                "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), true, -1009.50m,
+                side.AccountId, "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), true, -1009.50m,
                 "Kino", "DE89370400440532013000", "Film", null),
             side with { Original = null });
         Assert.Equal(
@@ -107,6 +118,8 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
             "\"10.12.26\";\"11.12.26\";\"Vorgemerkt\";\"Erika\";\"Erika Sparkonto\";\"Rate\";\"Ausgang\";" +
             $"\"{Savings}\";\"-100\";\"\";\"\";\"\""));
         int id = await GetOnlyIdAsync(client);
+        Overview overview = (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!;
+        Dictionary<string, int> ids = overview.Accounts.ToDictionary(account => account.Name, account => account.Id);
 
         Details details = (await client.GetFromJsonAsync<Details>($"/api/transactions/{id}", _cancellationToken))!;
 
@@ -116,11 +129,11 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(
             [
                 new Side(
-                    "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 11), true, -100,
+                    ids["Giro"], "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 11), true, -100,
                     "Erika Sparkonto", Savings, "Rate", null),
                 new Side(
-                    "Sparen", Savings, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false, 100,
-                    "Erika Girokonto", Iban, "Eingang Rate", null),
+                    ids["Sparen"], "Sparen", Savings, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false,
+                    100, "Erika Girokonto", Iban, "Eingang Rate", null),
             ],
             details.Sides.Select(side => side with { Original = null }));
         Assert.Equal(["10.12.26", "12.12.26"], details.Sides.Select(side => side.Original![0]));

@@ -50,6 +50,7 @@ export interface EntryDetails {
 
 /** A transaction or transfer as one account sees it. */
 export interface EntrySide {
+  accountId: number
   accountName: string
   accountIban: string | null
   bookingDate: string

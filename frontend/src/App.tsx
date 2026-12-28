@@ -22,11 +22,26 @@ export function App() {
   const [session, setSession] = useState<Session>()
   const [error, setError] = useState<string>()
 
-  /** Asks the backend again who is logged in. Rejects with a message for the user if that fails. */
-  const loadSession = async () => setSession(await api<Session>('/session'))
+  /** Asks the backend again after the login. Rejects with a message for the user if that fails. */
+  const reloadSession = async () => setSession(await api<Session>('/session'))
 
+  // Asks the backend who is logged in when the app starts.
   useEffect(() => {
-    loadSession().catch((e: Error) => setError(e.message))
+    let outdated = false
+    api<Session>('/session')
+      .then((result) => {
+        if (!outdated) {
+          setSession(result)
+        }
+      })
+      .catch((e: Error) => {
+        if (!outdated) {
+          setError(e.message)
+        }
+      })
+    return () => {
+      outdated = true
+    }
   }, [])
 
   if (error) {
@@ -42,7 +57,7 @@ export function App() {
   }
 
   if (session.userName === null) {
-    return <LoginPage setup={session.setupRequired} onLogin={loadSession} />
+    return <LoginPage setup={session.setupRequired} onLogin={reloadSession} />
   }
 
   return (

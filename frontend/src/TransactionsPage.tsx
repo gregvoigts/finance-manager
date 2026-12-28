@@ -70,8 +70,9 @@ export function TransactionsPage() {
   const [list, setList] = useState<TransactionList>()
   // The filters and order that the list was loaded with.
   const [listQuery, setListQuery] = useState<string>()
-  // The entry that left the list while it was open, and the index of the one that took its place.
-  const [gone, setGone] = useState<{ id: number; index: number } | null>(null)
+  // The entry that disappeared from the list while it was open, the index of the one that took its place, and whether
+  // it certainly does not match the filters. Otherwise it may have moved behind the loaded entries.
+  const [gone, setGone] = useState<{ id: number; index: number; unmatched: boolean } | null>(null)
   // The user wants the next entry, which is not loaded yet.
   const [awaitingNext, setAwaitingNext] = useState(false)
   const [error, setError] = useState<string>()
@@ -117,12 +118,17 @@ export function TransactionsPage() {
     const index = entries.findIndex((entry) => entry.id === openId)
     let newGone: typeof gone = null
     // With other filters or another order, a missing entry may also be among those that are not loaded.
-    // shortcut: so may one with a new category in a list sorted by category, which then counts as gone. Ask the backend
-    // for the position if that confuses users.
     if (openId !== null && index < 0 && list && nextIndex >= 0 && (complete || resultQuery === listQuery)) {
       const ids = new Set(entries.map((entry) => entry.id))
       const before = list.transactions.slice(0, previousIndex + 1).findLast((entry) => ids.has(entry.id))
-      newGone = { id: openId, index: before ? entries.findIndex((entry) => entry.id === before.id) + 1 : 0 }
+      // Unless there are fewer matches than before, the same is true after a new category in a list sorted by category.
+      const lost = result.total < list.total
+      const stillUnmatched = goneIndex >= 0 && gone?.unmatched === true && result.total === list.total
+      newGone = {
+        id: openId,
+        index: before ? entries.findIndex((entry) => entry.id === before.id) + 1 : 0,
+        unmatched: complete || lost || stillUnmatched,
+      }
     }
     setGone(newGone)
     setList(result)
@@ -169,8 +175,8 @@ export function TransactionsPage() {
   const filterValue = (name: FilterName) => searchParams.get(name) ?? ''
 
   /**
-   * Changes some of the filters or the order and shows the first entries again. Replaces the history entry, so that one Back leaves
-   * the page.
+   * Changes some of the filters or the order and shows the first entries again. Replaces the history entry, so that one
+   * Back leaves the page.
    *
    * @param change - The new values of the parameters to change. Empty ones are removed from the address.
    */
@@ -355,7 +361,7 @@ export function TransactionsPage() {
   let position: string | undefined
   if (list && openIndex >= 0) {
     position = `${openIndex + 1} von ${list.total}`
-  } else if (list && (goneIndex >= 0 || list.transactions.length >= list.total)) {
+  } else if (list && (goneIndex >= 0 ? gone?.unmatched : list.transactions.length >= list.total)) {
     position = 'Nicht in der gefilterten Liste'
   }
   const errorText = error ?? accountsError ?? categoriesError
@@ -638,6 +644,7 @@ export function TransactionsPage() {
           id={openId}
           version={version}
           options={options}
+          accountIds={searchParams.getAll('accountId')}
           position={position}
           onPrevious={previous && (() => setOpen(previous.id))}
           onNext={list && nextIndex >= 0 && nextIndex < list.total ? openNext : undefined}
@@ -712,7 +719,7 @@ const amountOf = (entry: Transaction) =>
  * Describes an entry in one line.
  *
  * @param entry - The transaction or transfer.
- * @returns Its date, accounts, purpose and amount.
+ * @returns Its date, accounts, name, purpose and amount.
  */
 const describe = (entry: Transaction) =>
   [

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FinanceManager.Transactions;
 
+/// <summary>The endpoints for the transactions and transfers of a user.</summary>
 public static class TransactionEndpoints
 {
     private record Assignment(int? CategoryId);
@@ -23,11 +24,12 @@ public static class TransactionEndpoints
     }
 
     /// <summary>
-    /// Returns the first matching transactions and transfers, the newest unless sorted otherwise, at most <paramref name="limit"/>, and the number of all
-    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient. Its
-    /// amount is to be shown with a sign only if AmountHasSign, which means that exactly one of its accounts is selected.
-    /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
-    /// on the current threshold. Income and expenses are the same as in the monthly report.
+    /// Returns the first matching transactions and transfers, the newest unless sorted otherwise, at most
+    /// <paramref name="limit"/>, and the number of all matches. A transfer is listed once, seen from the sender if that
+    /// side matches, otherwise from the recipient. Its amount is to be shown with a sign only if AmountHasSign, which
+    /// means that exactly one of its accounts is selected. Transfers have no category but do not count as
+    /// uncategorized. Whether an AI categorization is uncertain depends on the current threshold. Income and expenses
+    /// are the same as in the monthly report.
     /// </summary>
     /// <param name="user">The logged-in user, who sees only their own entries.</param>
     /// <param name="db">The database.</param>
@@ -51,7 +53,8 @@ public static class TransactionEndpoints
     /// <param name="ascending">Whether the smallest value comes first instead of the largest.</param>
     /// <param name="limit">The highest number of entries to return.</param>
     /// <returns>
-    /// The entries as Transactions and the number of all matches as Total, or a problem if the type or column is unknown.
+    /// The entries as Transactions and the number of all matches as Total, or a problem if the type or column is
+    /// unknown.
     /// </returns>
     private static async Task<IResult> ListAsync(
         ClaimsPrincipal user,
@@ -82,9 +85,9 @@ public static class TransactionEndpoints
             return Results.Problem("Nach dieser Spalte lässt sich nicht sortieren.", statusCode: 400);
         }
 
-        var userId = user.GetId();
+        int userId = user.GetId();
         int threshold = await GetThresholdAsync(userId, db, cancellationToken);
-        var sides = db.MovementSides.Where(side =>
+        IQueryable<MovementSide> sides = db.MovementSides.Where(side =>
             side.Account.UserId == userId
             && (accountId.Length == 0 || accountId.Contains(side.AccountId))
             && (from == null || side.BookingDate >= from)
@@ -98,8 +101,8 @@ public static class TransactionEndpoints
             && (!uncertain || side.Movement.Confidence < threshold));
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var text = search.Trim().ToLowerInvariant();
-            var iban = Account.NormalizeIban(search);
+            string text = search.Trim().ToLowerInvariant();
+            string iban = Account.NormalizeIban(search);
             // The list names a transfer "Umbuchung" and shows both accounts, so these are searched too.
             bool namesTransfers = "umbuchung".Contains(text);
             sides = sides.Where(side => side.Movement.Sides.Any(either =>
@@ -125,7 +128,7 @@ public static class TransactionEndpoints
         }
 
         // Lists a transfer once. The account decides only if the amount is zero.
-        var matching = sides;
+        IQueryable<MovementSide> matching = sides;
         sides = matching.Where(side => !matching.Any(other =>
             other.MovementId == side.MovementId
             && (other.Amount < side.Amount || (other.Amount == side.Amount && other.AccountId < side.AccountId))));
@@ -143,7 +146,8 @@ public static class TransactionEndpoints
                         .Where(other => other.AccountId != side.AccountId)
                         .Select(other => other.Account.Name)
                         .FirstOrDefault(),
-                    // Null for a transaction, like the recipient. The order is the one that decides which side is listed.
+                    // Null for a transaction, like the recipient. The order is the one that decides which side is
+                    // listed.
                     SenderName = side.Movement.Sides.Count == 1 ? null : side.Movement.Sides
                         .OrderBy(either => either.Amount).ThenBy(either => either.AccountId)
                         .Select(either => either.Account.Name)
@@ -152,7 +156,8 @@ public static class TransactionEndpoints
                         .OrderByDescending(either => either.Amount).ThenByDescending(either => either.AccountId)
                         .Select(either => either.Account.Name)
                         .First(),
-                    HalfKnown = side.Movement.Sides.Count > 1 && side.Movement.Sides.Any(either => either.Original == null),
+                    HalfKnown = side.Movement.Sides.Count > 1
+                        && side.Movement.Sides.Any(either => either.Original == null),
                     side.BookingDate,
                     side.ValueDate,
                     side.Counterparty,
@@ -176,7 +181,8 @@ public static class TransactionEndpoints
 
     /// <summary>
     /// Sorts the list by what its rows show. Entries without a category come last in both directions when sorting by
-    /// category. Equal entries are sorted by newest booking date and then by number, so that the order is always the same.
+    /// category. Equal entries are sorted by newest booking date and then by number, so that the order is always the
+    /// same.
     /// </summary>
     /// <param name="sides">The side of each entry from which it is listed.</param>
     /// <param name="sort">The column as in the address. Any unknown one sorts by date.</param>
@@ -278,6 +284,7 @@ public static class TransactionEndpoints
                     .OrderBy(side => side.Amount).ThenBy(side => side.AccountId)
                     .Select(side => new
                     {
+                        side.AccountId,
                         AccountName = side.Account.Name,
                         AccountIban = side.Account.Iban,
                         side.BookingDate,
@@ -302,7 +309,8 @@ public static class TransactionEndpoints
     /// <param name="db">The database.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <returns>The threshold in percent, the default one if the user has no AI settings.</returns>
-    private static async Task<int> GetThresholdAsync(int userId, AppDbContext db, CancellationToken cancellationToken) =>
+    private static async Task<int> GetThresholdAsync(
+        int userId, AppDbContext db, CancellationToken cancellationToken) =>
         await db.AiSettings
             .Where(settings => settings.UserId == userId)
             .Select(settings => (int?)settings.ConfidenceThreshold)

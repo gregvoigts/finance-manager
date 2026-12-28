@@ -13,6 +13,8 @@ interface DetailPanelProps {
   version: number
   /** The categories to choose from. */
   options: CategoryOption[]
+  /** The ids of the accounts that the list is filtered by, as in the address. Empty for all accounts. */
+  accountIds: string[]
   /** Where the entry is in the list. Undefined if that is not known. */
   position: string | undefined
   /** Opens the entry before this one. Undefined if there is none. */
@@ -29,14 +31,15 @@ interface DetailPanelProps {
  * Shows everything known about one entry of the list, beside the list or, on narrow screens, over it. Takes the focus
  * when it appears. Its button and Escape close it, and its arrows step through the list.
  *
- * @param props - The entry, its position, the possible categories and what to do when the user chooses one, steps to
- * another entry or closes the panel.
+ * @param props - The entry, its position, the possible categories, the filtered accounts and what to do when the user
+ * chooses a category, steps to another entry or closes the panel.
  * @returns The panel, with a message instead of the details if the entry does not exist.
  */
 export function DetailPanel({
   id,
   version,
   options,
+  accountIds,
   position,
   onPrevious,
   onNext,
@@ -47,6 +50,8 @@ export function DetailPanel({
   const { data, error } = useApi<EntryDetails>(`/transactions/${id}`, version)
   // Until the answer arrives, the data is that of the entry that was open before.
   const details = data?.id === id ? data : undefined
+  // Kept here, because the content is replaced when the user steps to another entry.
+  const [originalShown, setOriginalShown] = useState(false)
 
   return (
     <aside
@@ -56,7 +61,7 @@ export function DetailPanel({
       tabIndex={-1}
       onKeyDown={(event) => {
         // In an open menu, Escape closes only the menu.
-        if (event.key === 'Escape' && (event.target as Element).getAttribute('aria-expanded') !== 'true') {
+        if (event.key === 'Escape' && !(event.target as Element).matches('[aria-haspopup][aria-expanded=true]')) {
           onClose()
         }
       }}
@@ -79,9 +84,15 @@ export function DetailPanel({
         ) : (
           <>
             {details.sides.length > 1 ? (
-              <TransferDetails sides={details.sides} />
+              <TransferDetails sides={details.sides} accountIds={accountIds} />
             ) : (
-              <TransactionDetails details={details} options={options} onAssign={onAssign} />
+              <TransactionDetails
+                details={details}
+                options={options}
+                onAssign={onAssign}
+                originalShown={originalShown}
+                onOriginalShownChange={setOriginalShown}
+              />
             )}
             <Text size="xs" c="dimmed">
               Interne Umsatznummer {details.id}
@@ -137,8 +148,8 @@ function StepButton({ label, path, onStep }: StepButtonProps) {
   )
 }
 
-/** The content of {@link TransactionDetails} and {@link CategorySection}. */
-interface TransactionDetailsProps {
+/** The content of a {@link CategorySection}. */
+interface CategorySectionProps {
   /** A transaction, so it has exactly one side. */
   details: EntryDetails
   /** The categories to choose from. */
@@ -146,13 +157,27 @@ interface TransactionDetailsProps {
   onAssign: AssignCategory
 }
 
+/** The content of {@link TransactionDetails}. */
+interface TransactionDetailsProps extends CategorySectionProps {
+  /** Whether the user wants to see the original row. */
+  originalShown: boolean
+  /** Shows or hides the original row. */
+  onOriginalShownChange: (shown: boolean) => void
+}
+
 /**
  * The parts of the panel that describe a transaction.
  *
- * @param props - The transaction, the possible categories and how to save one.
+ * @param props - The transaction, the possible categories, how to save one, and whether its original row is shown.
  * @returns The heading, category, booking, counterparty and original row.
  */
-function TransactionDetails({ details, options, onAssign }: TransactionDetailsProps) {
+function TransactionDetails({
+  details,
+  options,
+  onAssign,
+  originalShown,
+  onOriginalShownChange,
+}: TransactionDetailsProps) {
   const [side] = details.sides
 
   return (
@@ -189,7 +214,7 @@ function TransactionDetails({ details, options, onAssign }: TransactionDetailsPr
         </Fact>
         <Fact name="Verwendungszweck">{side.purpose}</Fact>
       </Facts>
-      <OriginalSection side={side} />
+      <OriginalSection side={side} shown={originalShown} onShownChange={onOriginalShownChange} />
     </>
   )
 }
@@ -197,10 +222,10 @@ function TransactionDetails({ details, options, onAssign }: TransactionDetailsPr
 /**
  * The parts of the panel that describe a transfer.
  *
- * @param props - Both sides, the sender first.
+ * @param props - Both sides, the sender first, and the ids of the accounts that the list is filtered by.
  * @returns The heading, booking, both accounts and the original rows.
  */
-function TransferDetails({ sides }: { sides: EntrySide[] }) {
+function TransferDetails({ sides, accountIds }: { sides: EntrySide[]; accountIds: string[] }) {
   const [sender, recipient] = sides
 
   return (
@@ -222,7 +247,7 @@ function TransferDetails({ sides }: { sides: EntrySide[] }) {
       </Facts>
       <AccountFacts title="Sender" side={sender} />
       <AccountFacts title="Empfänger" side={recipient} />
-      <TransferOriginalSection sides={sides} />
+      <TransferOriginalSection sides={sides} accountIds={accountIds} />
     </>
   )
 }
@@ -292,7 +317,7 @@ function onceOrPerAccount(sides: EntrySide[], describe: (side: EntrySide) => str
  * @param props - The transaction, the possible categories and how to save one.
  * @returns The category menu and, if the AI is uncertain, a button that confirms its choice.
  */
-function CategorySection({ details, options, onAssign }: TransactionDetailsProps) {
+function CategorySection({ details, options, onAssign }: CategorySectionProps) {
   const { id, categoryId, categorizedBy, confidence, uncertain } = details
   const headingId = useId()
   const [busy, setBusy] = useState(false)
@@ -361,15 +386,23 @@ function CategorySection({ details, options, onAssign }: TransactionDetailsProps
   )
 }
 
+/** The content of an {@link OriginalSection}. */
+interface OriginalSectionProps {
+  side: EntrySide
+  /** Whether the row is shown, provided that a statement contains the side. */
+  shown: boolean
+  /** Shows or hides the row. */
+  onShownChange: (shown: boolean) => void
+}
+
 /**
  * Shows the statement row of a side once the user asks for it.
  *
- * @param props - The side.
+ * @param props - The side, whether its row is shown and how to change that.
  * @returns The section, which only says so if no statement contains the side.
  */
-function OriginalSection({ side }: { side: EntrySide }) {
+function OriginalSection({ side, shown, onShownChange }: OriginalSectionProps) {
   const headingId = useId()
-  const [shown, setShown] = useState(false)
 
   return (
     <Stack component="section" aria-labelledby={headingId} gap={8} pt={16} style={{ borderTop: '1px solid var(--line)' }}>
@@ -378,7 +411,7 @@ function OriginalSection({ side }: { side: EntrySide }) {
           Originalzeile aus dem Kontoauszug
         </Title>
         {side.original && (
-          <Button variant="subtle" aria-expanded={shown} onClick={() => setShown(!shown)}>
+          <Button variant="subtle" aria-expanded={shown} onClick={() => onShownChange(!shown)}>
             {shown ? 'Ausblenden' : 'Anzeigen'}
           </Button>
         )}
@@ -392,14 +425,19 @@ function OriginalSection({ side }: { side: EntrySide }) {
 }
 
 /**
- * Shows the statement rows of a transfer, one tab for each account whose statement contains it.
+ * Shows the statement rows of a transfer, one tab for each account whose statement contains it. Until the user picks a
+ * tab, it shows the only account that the list is filtered by or, without a row of that one, the first.
  *
- * @param props - Both sides, the sender first.
+ * @param props - Both sides, the sender first, and the ids of the accounts that the list is filtered by.
  * @returns The section, which also names an account whose statement is missing.
  */
-function TransferOriginalSection({ sides }: { sides: EntrySide[] }) {
+function TransferOriginalSection({ sides, accountIds }: { sides: EntrySide[]; accountIds: string[] }) {
   const headingId = useId()
+  // Null until the user picks a tab.
+  const [picked, setPicked] = useState<string | null>(null)
   const known = sides.filter((side) => side.original)
+  const filtered = sides.filter((side) => accountIds.includes(String(side.accountId)))
+  const preselected = filtered.length === 1 && filtered[0].original ? filtered[0] : known[0]
 
   /**
    * Identifies a side by its position, because two accounts can have the same name.
@@ -415,7 +453,7 @@ function TransferOriginalSection({ sides }: { sides: EntrySide[] }) {
         {known.length > 1 ? 'Originalzeilen aus den Kontoauszügen' : 'Originalzeile aus dem Kontoauszug'}
       </Title>
       {known.length > 0 && (
-        <Tabs defaultValue={tabOf(known[0])}>
+        <Tabs value={picked ?? tabOf(preselected)} onChange={setPicked}>
           <Tabs.List aria-labelledby={headingId}>
             {known.map((side) => (
               <Tabs.Tab key={tabOf(side)} value={tabOf(side)}>
