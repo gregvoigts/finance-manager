@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using FinanceManager.Auth;
 using FinanceManager.Data;
+using FinanceManager.Import;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 
@@ -163,6 +165,7 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Adds an IBAN to an account and turns the existing transactions with it into transfers, which have no category.
+    /// Movements that the statements of both accounts have shown separately become one transfer.
     /// </summary>
     /// <param name="id">The number of the account.</param>
     /// <param name="input">The IBAN in any spelling.</param>
@@ -205,7 +208,8 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Saves the pending changes, among them an account's new IBAN, and turns the transactions of the user's other
-    /// accounts that name this IBAN into transfers with this account.
+    /// accounts that name this IBAN into transfers with this account. Those that this account's statement has already
+    /// shown as half-known transfers are merged with them.
     /// </summary>
     /// <param name="db">The database, which already tracks the account and the IBAN.</param>
     /// <param name="account">The account that gets the IBAN.</param>
@@ -237,8 +241,10 @@ public static class AccountEndpoints
                 && side.Movement.Sides.Count == 1)
             .Include(side => side.Account.Ibans)
             .Include(side => side.Movement)
+            .OrderBy(side => side.MovementId)
             .ToListAsync(cancellationToken);
-        foreach (MovementSide side in known)
+        HashSet<MovementSide> merged = await MergeDuplicatesAsync(db, account, known, cancellationToken);
+        foreach (MovementSide side in known.Where(side => !merged.Contains(side)))
         {
             side.Movement.Sides.Add(MovementSide.CreateUnknown(account, side));
             side.Movement.RemoveCategory();
@@ -282,6 +288,63 @@ public static class AccountEndpoints
         await transaction.CommitAsync(cancellationToken);
         return Results.NoContent();
     }
+
+    /// <summary>
+    /// Merges transactions of other accounts into the half-known transfers that only the given account's statement has
+    /// shown, if both are the same movement. The nearest dates win, and each entry is used once. Each side keeps the
+    /// values of its own statement, so that later imports recognize its row. Does not save the changes yet.
+    /// </summary>
+    /// <param name="db">The database, which tracks the transactions.</param>
+    /// <param name="account">The account that the transactions name.</param>
+    /// <param name="transactions">The only sides of the transactions, with their movements loaded.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>Those of <paramref name="transactions"/> that were merged and whose movements will be deleted.</returns>
+    private static async Task<HashSet<MovementSide>> MergeDuplicatesAsync(
+        AppDbContext db, Account account, List<MovementSide> transactions, CancellationToken cancellationToken)
+    {
+        List<MovementSide> unknownSides = await db.MovementSides
+            .Where(side => side.Account.UserId == account.UserId
+                && side.AccountId != account.Id
+                && side.Original == null
+                && side.Movement.Sides.Any(other => other.AccountId == account.Id && other.Original != null))
+            .OrderBy(side => side.MovementId)
+            .ToListAsync(cancellationToken);
+        // An unknown side has the date of the known one. A transaction left over from a deleted account has no row of
+        // its own statement that could complete a transfer.
+        IEnumerable<(MovementSide Transaction, MovementSide Unknown)> pairs = transactions
+            .Where(side => side.Original is not null)
+            .Join(
+                unknownSides,
+                side => (side.AccountId, side.Amount),
+                side => (side.AccountId, side.Amount),
+                (transaction, unknown) => (Transaction: transaction, Unknown: unknown))
+            .Where(pair => DaysApart(pair.Transaction, pair.Unknown) <= StatementMatcher.MaxTransferDays)
+            .OrderBy(pair => DaysApart(pair.Transaction, pair.Unknown));
+        var merged = new HashSet<MovementSide>();
+        var completed = new HashSet<MovementSide>();
+        foreach ((MovementSide transaction, MovementSide unknown) in pairs)
+        {
+            if (merged.Contains(transaction) || !completed.Add(unknown))
+            {
+                continue;
+            }
+
+            merged.Add(transaction);
+            PropertyValues values = db.Entry(transaction).CurrentValues.Clone();
+            values[nameof(MovementSide.MovementId)] = unknown.MovementId;
+            db.Entry(unknown).CurrentValues.SetValues(values);
+            db.Movements.Remove(transaction.Movement);
+        }
+
+        return merged;
+    }
+
+    /// <summary>Compares the booking dates of two sides.</summary>
+    /// <param name="first">One side.</param>
+    /// <param name="second">The other side.</param>
+    /// <returns>The number of days between them, never negative.</returns>
+    private static int DaysApart(MovementSide first, MovementSide second) =>
+        Math.Abs(first.BookingDate.DayNumber - second.BookingDate.DayNumber);
 
     private static async Task<IResult> RenameAsync(
         int id, AccountName input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
