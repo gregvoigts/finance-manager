@@ -23,9 +23,20 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
 
     private record Amounts(decimal[] Months, decimal Total);
 
-    private record CategoryRow(string Name, decimal[] Months, decimal Total, SubcategoryRow[] Subcategories);
+    /// <summary>A top-level category in the report, including its subcategories.</summary>
+    /// <param name="Id">The category's id.</param>
+    /// <param name="Name">The category's name.</param>
+    /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
+    /// <param name="Total">The sum of the months.</param>
+    /// <param name="Subcategories">The subcategories with transactions.</param>
+    private record CategoryRow(int Id, string Name, decimal[] Months, decimal Total, SubcategoryRow[] Subcategories);
 
-    private record SubcategoryRow(string? Name, decimal[] Months, decimal Total);
+    /// <summary>A subcategory in the report.</summary>
+    /// <param name="Id">The subcategory's id, or null for what is assigned to the parent itself.</param>
+    /// <param name="Name">The subcategory's name, or null for what is assigned to the parent itself.</param>
+    /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
+    /// <param name="Total">The sum of the months.</param>
+    private record SubcategoryRow(int? Id, string? Name, decimal[] Months, decimal Total);
 
     private record Report(
         int[] Years, int? Year, Amounts Income, Amounts Expenses, Amounts Net, CategoryRow[] Categories,
@@ -185,15 +196,19 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
-    /// <summary>Checks the list against the report for each month and the year, with all accounts and without one.</summary>
+    /// <summary>
+    /// Checks for each kind of row in the report, by month and by year, that the list with the filters of the row's
+    /// links adds up to the amount, with all accounts and without one.
+    /// </summary>
     /// <param name="hidden">Whether the account "Sparen" is hidden.</param>
     /// <param name="income">The expected income of the year in euros.</param>
     /// <param name="expenses">The expected expenses of the year in euros, as a positive amount.</param>
     /// <returns>A task that ends with the test.</returns>
     [Theory]
-    [InlineData(false, 2000, 604)]
-    [InlineData(true, 2200, 554)]
-    public async Task Listed_income_and_expenses_add_up_to_the_report(bool hidden, decimal income, decimal expenses)
+    [InlineData(false, 2000, 624)]
+    [InlineData(true, 2180, 554)]
+    public async Task Listed_transactions_add_up_to_each_amount_of_the_report(
+        bool hidden, decimal income, decimal expenses)
     {
         HttpClient client = await CreateMixedYearAsync();
         int giro = await GetAccountIdAsync(client, "Giro");
@@ -203,22 +218,58 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         Report report = await GetReportAsync(client, hidden ? $"?hiddenAccountId={savings}" : "");
 
         Assert.Equal((income, expenses), (report.Income.Total, report.Expenses.Total));
-        await AssertListAsync(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), report.Income.Total, report.Expenses.Total);
-        for (var month = 0; month < 12; month++)
+        await AssertRowAsync("type=income", report.Income.Months, report.Income.Total);
+        await AssertRowAsync(
+            "type=expense", [.. report.Expenses.Months.Select(amount => -amount)], -report.Expenses.Total);
+        await AssertRowAsync(
+            "uncategorized=true&type=income", report.UncategorizedIncome!.Months, report.UncategorizedIncome.Total);
+        await AssertRowAsync(
+            "uncategorized=true&type=expense",
+            report.UncategorizedExpenses!.Months,
+            report.UncategorizedExpenses.Total);
+        Assert.Equal(
+            ["Auslagen", "Haus", "Kleidung", "Nebenjob"], report.Categories.Select(category => category.Name).Order());
+        foreach (CategoryRow category in report.Categories)
         {
-            DateOnly first = new DateOnly(2026, 1, 1).AddMonths(month);
-            await AssertListAsync(
-                first, first.AddMonths(1).AddDays(-1), report.Income.Months[month], report.Expenses.Months[month]);
+            await AssertRowAsync($"categoryId={category.Id}", category.Months, category.Total);
         }
 
-        async Task AssertListAsync(DateOnly from, DateOnly to, decimal expectedIncome, decimal expectedExpenses)
+        CategoryRow housing = report.Categories.Single(category => category.Name == "Haus");
+        Assert.Equal([null, "Miete", "Untermiete"], housing.Subcategories.Select(row => row.Name).Order());
+        foreach (SubcategoryRow row in housing.Subcategories)
         {
-            var period = $"&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}{accounts}";
-            Entry[] incoming = await ListAsync(client, $"?type=income{period}");
-            Entry[] outgoing = await ListAsync(client, $"?type=expense{period}");
-            Assert.Equal(
-                (expectedIncome, -expectedExpenses),
-                (incoming.Sum(entry => entry.Amount), outgoing.Sum(entry => entry.Amount)));
+            await AssertRowAsync(
+                row.Id is null ? $"categoryId={housing.Id}&withoutSubcategories=true" : $"categoryId={row.Id}",
+                row.Months,
+                row.Total);
+        }
+
+        /// <summary>Checks the year and each month of a row.</summary>
+        /// <param name="filters">The filters that the row's links set beside period and accounts.</param>
+        /// <param name="months">The row's twelve amounts in euros, negative for expenses.</param>
+        /// <param name="total">The row's amount for the year.</param>
+        /// <returns>A task that ends with the checks.</returns>
+        async Task AssertRowAsync(string filters, decimal[] months, decimal total)
+        {
+            await AssertAmountAsync(filters, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), total);
+            for (var month = 0; month < 12; month++)
+            {
+                DateOnly first = new DateOnly(2026, 1, 1).AddMonths(month);
+                await AssertAmountAsync(filters, first, first.AddMonths(1).AddDays(-1), months[month]);
+            }
+        }
+
+        /// <summary>Checks that the list adds up to one amount.</summary>
+        /// <param name="filters">The filters beside period and accounts.</param>
+        /// <param name="from">The first day of the period.</param>
+        /// <param name="to">The last day of the period.</param>
+        /// <param name="expected">The amount in the report in euros, negative for expenses.</param>
+        /// <returns>A task that ends with the check.</returns>
+        async Task AssertAmountAsync(string filters, DateOnly from, DateOnly to, decimal expected)
+        {
+            Entry[] entries = await ListAsync(
+                client, $"?{filters}&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}{accounts}");
+            Assert.Equal((filters, from, expected), (filters, from, entries.Sum(entry => entry.Amount)));
         }
     }
 
@@ -231,7 +282,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     /// <returns>A task that ends with the test.</returns>
     [Theory]
     // The sublet outweighs the rent, but only without the repair that was paid from the other account.
-    [InlineData("type=income&accountId=giro&from=2026-12-10&to=2026-12-10", "Miete Dezember")]
+    [InlineData("type=income&accountId=giro&from=2026-12-10&to=2026-12-10&search=Miete", "Miete Dezember")]
     [InlineData("type=income&from=2026-12-10&to=2026-12-11")]
     [InlineData("type=expense&from=2026-12-11&to=2026-12-11", "Untermiete Dezember")]
     // A refund in a category with a deficit.
@@ -278,6 +329,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
             In("15.11.26", "E", "7", "Auslage zurück"),
             Out("16.11.26", "Bank", "0", "Kontoabschluss"),
             Out("10.12.26", "A", "-100", "Miete Dezember"),
+            Out("10.12.26", "G", "-20", "Lampe"),
             In("11.12.26", "B", "300", "Untermiete Dezember"),
             Out("12.12.26", "Laden", "-55", "Jacke"),
             In("13.12.26", "Laden", "20", "Erstattung"),
@@ -292,6 +344,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         await CategorizeAsync(client, "Untermiete November", sublet);
         await CategorizeAsync(client, "Untermiete Dezember", sublet);
         await CategorizeAsync(client, "Reparatur", housing);
+        await CategorizeAsync(client, "Lampe", housing);
         await CategorizeAsync(client, "Jacke", clothes);
         await CategorizeAsync(client, "Erstattung", clothes);
         await CategorizeAsync(client, "Nebenjob Lohn", sideJob);
