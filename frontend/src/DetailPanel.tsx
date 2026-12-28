@@ -1,4 +1,4 @@
-import { Alert, Button, CloseButton, Group, Loader, Select, Stack, Text, Title } from '@mantine/core'
+import { ActionIcon, Alert, Button, CloseButton, Group, Loader, Select, Stack, Text, Title } from '@mantine/core'
 import { useId, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
 import { formatDate, formatIban, formatSignedMoney } from './accounts'
 import { useApi } from './api'
@@ -13,6 +13,12 @@ interface DetailPanelProps {
   version: number
   /** The categories to choose from. */
   options: CategoryOption[]
+  /** Where the entry is in the list. Undefined if that is not known. */
+  position: string | undefined
+  /** Opens the entry before this one. Undefined if there is none. */
+  onPrevious: (() => void) | undefined
+  /** Opens the entry after this one. Undefined if there is none. */
+  onNext: (() => void) | undefined
   onAssign: AssignCategory
   onClose: () => void
   /** The panel's element, which can be focused. */
@@ -21,12 +27,23 @@ interface DetailPanelProps {
 
 /**
  * Shows everything known about one entry of the list, beside the list or, on narrow screens, over it. Takes the focus
- * when it appears. Its button and Escape close it.
+ * when it appears. Its button and Escape close it, and its arrows step through the list.
  *
- * @param props - The entry, the possible categories and what to do when one is chosen or the panel is closed.
+ * @param props - The entry, its position, the possible categories and what to do when the user chooses one, steps to
+ * another entry or closes the panel.
  * @returns The panel, with a message instead of the details if the entry does not exist.
  */
-export function DetailPanel({ id, version, options, onAssign, onClose, ref }: DetailPanelProps) {
+export function DetailPanel({
+  id,
+  version,
+  options,
+  position,
+  onPrevious,
+  onNext,
+  onAssign,
+  onClose,
+  ref,
+}: DetailPanelProps) {
   const { data, error } = useApi<EntryDetails>(`/transactions/${id}`, version)
   // Until the answer arrives, the data is that of the entry that was open before.
   const details = data?.id === id ? data : undefined
@@ -45,7 +62,14 @@ export function DetailPanel({ id, version, options, onAssign, onClose, ref }: De
       }}
     >
       <Stack className="detailContent" gap={28} p="36px 32px 48px">
-        <Group justify="flex-end">
+        <Group justify="space-between" gap={12} wrap="nowrap">
+          <Group gap={4} wrap="nowrap">
+            <StepButton label="Vorheriger Umsatz" path="M4 11.5 9 6.5l5 5" onStep={onPrevious} />
+            <StepButton label="Nächster Umsatz" path="M4 6.5l5 5 5-5" onStep={onNext} />
+            <Text c="dimmed" pl={8} role="status">
+              {position}
+            </Text>
+          </Group>
           <CloseButton size={44} iconSize={22} aria-label="Details schließen" onClick={onClose} autoFocus />
         </Group>
         {error ? (
@@ -66,6 +90,50 @@ export function DetailPanel({ id, version, options, onAssign, onClose, ref }: De
         )}
       </Stack>
     </aside>
+  )
+}
+
+/** The content of a {@link StepButton}. */
+interface StepButtonProps {
+  label: string
+  /** The arrow, drawn in a square of 18 by 18. */
+  path: string
+  /** Opens the other entry. Undefined disables the button. */
+  onStep: (() => void) | undefined
+}
+
+/**
+ * An arrow that opens another entry of the list. It keeps the focus when it becomes disabled at the end of the list, so
+ * that the panel still reacts to Escape.
+ *
+ * @param props - The arrow, its name and what it does.
+ * @returns The button.
+ */
+function StepButton({ label, path, onStep }: StepButtonProps) {
+  return (
+    <ActionIcon
+      variant="subtle"
+      color="gray"
+      size={44}
+      aria-label={label}
+      aria-disabled={!onStep}
+      data-disabled={!onStep || undefined}
+      onClick={onStep}
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 18 18"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d={path} />
+      </svg>
+    </ActionIcon>
   )
 }
 

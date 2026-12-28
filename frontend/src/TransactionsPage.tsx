@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
 import { AiCategorization } from './AiCategorization'
@@ -45,8 +45,8 @@ type FilterName = (typeof filterNames)[number]
 
 /**
  * Lists transactions and transfers. The user can filter them, assign categories and merge two entries into a transfer.
- * A click on a transaction opens its details. The address holds the filters that are set and the open entry, so that a
- * reload or a bookmark shows the same.
+ * A click on a transaction opens its details, from where the user can step through the list. The address holds the
+ * filters that are set and the open entry, so that a reload or a bookmark shows the same.
  *
  * @returns The page.
  */
@@ -61,6 +61,12 @@ export function TransactionsPage() {
   const reload = useCallback(() => setVersion((current) => current + 1), [])
   const [limit, setLimit] = useState(pageSize)
   const [list, setList] = useState<TransactionList>()
+  // The filters and order that the list was loaded with.
+  const [listQuery, setListQuery] = useState<string>()
+  // The entry that left the list while it was open, and the index of the one that took its place.
+  const [gone, setGone] = useState<{ id: number; index: number } | null>(null)
+  // The user wants the next entry, which is not loaded yet.
+  const [awaitingNext, setAwaitingNext] = useState(false)
   const [error, setError] = useState<string>()
   // Kept when the filter changes, because the two entries of a transfer may not match the same search.
   const [selected, setSelected] = useState<Transaction[]>([])
@@ -80,6 +86,44 @@ export function TransactionsPage() {
   query.set('limit', String(limit))
   const [debouncedQuery] = useDebouncedValue(query.toString(), 250)
 
+  const openIndex = list?.transactions.findIndex((entry) => entry.id === openId) ?? -1
+  const goneIndex = gone?.id === openId ? gone.index : -1
+  const previousIndex = (openIndex >= 0 ? openIndex : goneIndex) - 1
+  const nextIndex = openIndex >= 0 ? openIndex + 1 : goneIndex
+
+  /**
+   * Shows a new answer of the backend. If the open entry is no longer in it, remembers which entry took its place. Then
+   * opens the next entry if the user is waiting for it.
+   *
+   * @param result - The answer.
+   * @param resultQuery - The filters and order of the answer, without the limit.
+   */
+  const showList = useEffectEvent((result: TransactionList, resultQuery: string) => {
+    const entries = result.transactions
+    const complete = entries.length >= result.total
+    const index = entries.findIndex((entry) => entry.id === openId)
+    let newGone: typeof gone = null
+    // With other filters, a missing entry may also be among those that are not loaded.
+    if (openId !== null && index < 0 && list && nextIndex >= 0 && (complete || resultQuery === listQuery)) {
+      const ids = new Set(entries.map((entry) => entry.id))
+      const before = list.transactions.slice(0, previousIndex + 1).findLast((entry) => ids.has(entry.id))
+      newGone = { id: openId, index: before ? entries.findIndex((entry) => entry.id === before.id) + 1 : 0 }
+    }
+    setGone(newGone)
+    setList(result)
+    setListQuery(resultQuery)
+    setError(undefined)
+
+    if (awaitingNext) {
+      const next = index >= 0 ? entries[index + 1] : newGone && entries[newGone.index]
+      if (next) {
+        setOpen(next.id)
+      } else if (complete) {
+        setAwaitingNext(false)
+      }
+    }
+  })
+
   // Fetches from the backend. Not with useApi, because assigning a category changes the list before it is reloaded.
   useEffect(() => {
     // A slow answer must not replace the one to a newer query.
@@ -87,13 +131,13 @@ export function TransactionsPage() {
     api<TransactionList>(`/transactions?${debouncedQuery}`)
       .then((result) => {
         if (!outdated) {
-          setList(result)
-          setError(undefined)
+          showList(result, debouncedQuery.replace(/&?limit=\d+$/, ''))
         }
       })
       .catch((e: Error) => {
         if (!outdated) {
           setError(e.message)
+          setAwaitingNext(false)
         }
       })
     return () => {
@@ -127,6 +171,7 @@ export function TransactionsPage() {
     }
     setSearchParams(next, { replace: true })
     setLimit(pageSize)
+    setAwaitingNext(false)
   }
 
   /**
@@ -142,6 +187,7 @@ export function TransactionsPage() {
       next.set('open', String(id))
     }
     setSearchParams(next, { replace: true })
+    setAwaitingNext(false)
   }
 
   /**
@@ -152,6 +198,17 @@ export function TransactionsPage() {
   function openEntry(id: number) {
     setOpen(id)
     panel.current?.focus()
+  }
+
+  /** Opens the entry after the open one. If it is not loaded yet, loads more, and {@link showList} opens it. */
+  function openNext() {
+    const next = list?.transactions[nextIndex]
+    if (next) {
+      setOpen(next.id)
+    } else if (!awaitingNext) {
+      setAwaitingNext(true)
+      setLimit(limit + pageSize)
+    }
   }
 
   /** Closes the panel and moves the focus back to the entry, if the list still shows it. */
@@ -264,6 +321,13 @@ export function TransactionsPage() {
 
   const chosenCategory =
     filterValue('categoryId') + (filterValue('withoutSubcategories') === 'true' ? withoutSubcategories : '')
+  const previous = list?.transactions[previousIndex]
+  let position: string | undefined
+  if (list && openIndex >= 0) {
+    position = `${openIndex + 1} von ${list.total}`
+  } else if (list && (goneIndex >= 0 || list.transactions.length >= list.total)) {
+    position = 'Nicht in der gefilterten Liste'
+  }
   const errorText = error ?? accountsError ?? categoriesError
   const selectedIds = new Set(selected.map((entry) => entry.id))
   const assignable = selected.filter((entry) => entry.transferAccountName === null)
@@ -565,6 +629,9 @@ export function TransactionsPage() {
           id={openId}
           version={version}
           options={options}
+          position={position}
+          onPrevious={previous && (() => setOpen(previous.id))}
+          onNext={list && nextIndex >= 0 && nextIndex < list.total ? openNext : undefined}
           onAssign={assign}
           onClose={closeEntry}
         />
