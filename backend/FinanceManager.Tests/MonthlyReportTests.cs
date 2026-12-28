@@ -181,7 +181,9 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(0, report.Net.Total);
     }
 
-    /// <summary>Checks that the list knows transfers as a type of their own and refuses types it does not know.</summary>
+    /// <summary>
+    /// Checks that the list knows transfers as a type of their own and refuses types it does not know.
+    /// </summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task List_is_filtered_by_transfers_and_refuses_an_unknown_type()
@@ -191,7 +193,8 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Rate"], await ListPurposesAsync(client, "?type=transfer"));
         foreach (string type in new[] { "unknown", "0", "" })
         {
-            using HttpResponseMessage response = await client.GetAsync($"/api/transactions?type={type}", _cancellationToken);
+            using HttpResponseMessage response = await client.GetAsync(
+                $"/api/transactions?type={type}", _cancellationToken);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
     }
@@ -274,8 +277,8 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     /// <summary>
-    /// Checks that a transaction's type depends on its top-level category's whole month in the selected accounts, and on
-    /// no other filter.
+    /// Checks that a transaction's type depends on its top-level category's whole month in the selected accounts, and
+    /// on no other filter.
     /// </summary>
     /// <param name="query">The filters. "giro" stands for the id of that account.</param>
     /// <param name="purposes">The purposes of the entries expected, in the order of the list.</param>
@@ -296,7 +299,8 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     // Uncategorized transactions count by their own sign.
     [InlineData("type=income&uncategorized=true", "Gehalt")]
     [InlineData("type=expense&uncategorized=true", "Film", "Kontoabschluss")]
-    public async Task Type_depends_only_on_the_whole_month_and_the_selected_accounts(string query, params string[] purposes)
+    public async Task Type_depends_only_on_the_whole_month_and_the_selected_accounts(
+        string query, params string[] purposes)
     {
         HttpClient client = await CreateMixedYearAsync();
         int giro = await GetAccountIdAsync(client, "Giro");
@@ -305,9 +309,9 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     /// <summary>
-    /// Creates a user whose November and December 2026 hold every case that income and expenses distinguish: "Haus" with
-    /// subcategories that has a deficit in November and, only without the account "Sparen", a surplus in December; a
-    /// refund; a pending transaction that decides its category's sign; sums and amounts of zero; uncategorized
+    /// Creates a user whose November and December 2026 hold every case that income and expenses distinguish: "Haus"
+    /// with subcategories that has a deficit in November and, only without the account "Sparen", a surplus in December;
+    /// a refund; a pending transaction that decides its category's sign; sums and amounts of zero; uncategorized
     /// transactions of both signs; and a transfer.
     /// </summary>
     /// <returns>The user's client.</returns>

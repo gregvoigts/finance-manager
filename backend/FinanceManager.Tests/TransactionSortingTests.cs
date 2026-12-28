@@ -79,14 +79,15 @@ public class TransactionSortingTests(AppFixture app) : IClassFixture<AppFixture>
     {
         HttpClient client = await app.LogInAsNewUserAsync();
 
-        using HttpResponseMessage response = await client.GetAsync($"/api/transactions?sort={sort}", _cancellationToken);
+        using HttpResponseMessage response = await client.GetAsync(
+            $"/api/transactions?sort={sort}", _cancellationToken);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     /// <summary>
-    /// Creates a user with transactions of the accounts "Giro" and "Sparen" and one transfer in each direction. "Butter"
-    /// and "Käse" differ only in their purpose and number.
+    /// Creates a user with transactions of the accounts "Giro" and "Sparen" and one transfer in each direction.
+    /// "Butter" and "Käse" differ only in their purpose and number.
     /// </summary>
     /// <returns>The user's client.</returns>
     private async Task<HttpClient> CreateEntriesAsync()

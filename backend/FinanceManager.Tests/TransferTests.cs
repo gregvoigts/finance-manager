@@ -6,6 +6,7 @@ using static FinanceManager.Tests.TestStatement;
 namespace FinanceManager.Tests;
 
 /// <summary>Transfers between the accounts "Giro" and "Sparen".</summary>
+/// <param name="app">The app under test.</param>
 public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Pending = "Vorgemerkt";
@@ -375,6 +376,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertShownAsync($"?accountId={giro}&accountId={savings}", -100, false);
         await AssertShownAsync($"?accountId={savings}&accountId={third}", 100, true);
 
+        /// <summary>Checks that a filter finds only the transfer, and how its amount is shown.</summary>
+        /// <param name="query">The filter as a query string.</param>
+        /// <param name="amount">The expected amount in euros, as seen from the listed side.</param>
+        /// <param name="hasSign">Whether the amount is to be shown with its sign.</param>
+        /// <returns>A task that ends with the check.</returns>
         async Task AssertShownAsync(string query, decimal amount, bool hasSign)
         {
             Entry entry = Assert.Single(await ListAsync(client, query));
@@ -385,8 +391,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     /// <summary>
-    /// Checks that a transfer is found by what its row is called, and as before by the names, purposes and IBANs of both
-    /// sides, while a transaction is not found by a transfer's name.
+    /// Checks that a transfer is found by what its row is called, and as before by the names, purposes and IBANs of
+    /// both sides, while a transaction is not found by a transfer's name.
     /// </summary>
     /// <param name="search">The text to search for.</param>
     /// <returns>A task that completes when the test has finished.</returns>
@@ -420,7 +426,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
         Entry entry = Assert.Single(await ListAsync(client));
 
-        Assert.Equal((null, null, -9, true), (entry.SenderName, entry.RecipientName, entry.Amount, entry.AmountHasSign));
+        Assert.Equal(
+            (null, null, -9, true), (entry.SenderName, entry.RecipientName, entry.Amount, entry.AmountHasSign));
     }
 
     [Fact]
@@ -762,11 +769,13 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task List_is_filtered_by_several_accounts_and_shows_a_transfer_between_them_once()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26", "Sparrate"), Out("11.12.26", "Kino", "-9", "Film")));
         await ImportAsync(client, Sparen(FromGiro("10.12.26", "Eingang"), In("12.12.26", "Bank", "3", "Zinsen")));
         await ImportAsync(
-            client, CreateFor("DE44500105175407324931", "20.12.2026", "0", In("13.12.26", "Bank", "5", "Bonus")), "Depot");
+            client,
+            CreateFor("DE44500105175407324931", "20.12.2026", "0", In("13.12.26", "Bank", "5", "Bonus")),
+            "Depot");
         int giro = await GetIdAsync(client, "Giro");
         int savings = await GetIdAsync(client, "Sparen");
         int depot = await GetIdAsync(client, "Depot");
@@ -775,6 +784,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Bonus", "Zinsen", "Eingang"], await PurposesAsync(savings, depot));
         Assert.Equal(["Bonus", "Zinsen", "Film", "Sparrate"], await PurposesAsync());
 
+        /// <summary>Lists the purposes of the entries of some accounts.</summary>
+        /// <param name="accountIds">The accounts. None stands for all.</param>
+        /// <returns>The purposes in the order of the list.</returns>
         async Task<string[]> PurposesAsync(params int[] accountIds)
         {
             string query = "?" + string.Join('&', accountIds.Select(id => $"accountId={id}"));

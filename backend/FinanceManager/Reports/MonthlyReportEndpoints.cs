@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FinanceManager.Reports;
 
+/// <summary>The endpoint for the income and expenses of a year.</summary>
 public static class MonthlyReportEndpoints
 {
     /// <summary>One amount for each month from January to December.</summary>
@@ -103,7 +104,8 @@ public static class MonthlyReportEndpoints
 
         decimal[] uncategorizedIncome = ByMonth(uncategorized[true]);
         decimal[] uncategorizedExpenses = ByMonth(uncategorized[false]);
-        decimal[] income = Add([uncategorizedIncome, .. rows.Select(row => row.Months.Select(amount => Math.Max(amount, 0)))]);
+        decimal[] income = Add(
+            [uncategorizedIncome, .. rows.Select(row => row.Months.Select(amount => Math.Max(amount, 0)))]);
         decimal[] net = Add([uncategorizedIncome, uncategorizedExpenses, .. rows.Select(row => row.Months)]);
 
         return new
