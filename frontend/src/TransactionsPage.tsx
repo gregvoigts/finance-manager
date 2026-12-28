@@ -1,12 +1,19 @@
 import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
 import { AiCategorization } from './AiCategorization'
 import { api, useApi } from './api'
-import { categoryFilterOptions, categoryOptions, useCategories, withoutSubcategories } from './categories'
-import type { Transaction, TransactionList } from './transactions'
+import {
+  categoryFilterOptions,
+  categoryOptions,
+  useCategories,
+  withoutSubcategories,
+  type CategoryOption,
+} from './categories'
+import { DetailPanel } from './DetailPanel'
+import type { AssignCategory, Transaction, TransactionList } from './transactions'
 
 const pageSize = 200
 /** The value in the category menus that is not a category's id. */
@@ -44,8 +51,8 @@ type SortColumn = 'date' | 'counterparty' | 'account' | 'category' | 'amount'
 
 /**
  * Lists transactions and transfers. The user can filter and sort them, assign categories and merge two entries into a
- * transfer. The address holds the filters that are set and the order unless it is the default, newest first, so that a
- * reload or a bookmark shows the same list.
+ * transfer. A click on a transaction opens its details. The address holds the filters that are set, the order unless it
+ * is the default, newest first, and the open entry, so that a reload or a bookmark shows the same.
  *
  * @returns The page.
  */
@@ -65,6 +72,9 @@ export function TransactionsPage() {
   const [selected, setSelected] = useState<Transaction[]>([])
   const [actionError, setActionError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  // Null if nothing is open, also if the address holds no number.
+  const openId = Number(searchParams.get('open')) || null
+  const panel = useRef<HTMLElement>(null)
   const { data: uncertainOnes } = useApi<TransactionList>('/transactions?uncertain=true&limit=0', version)
   const { data: pendingOnes } = useApi<TransactionList>('/transactions?pending=true&limit=0', version)
   const { data: aiOnes } = useApi<TransactionList>('/transactions?ai=true&limit=0', version)
@@ -143,6 +153,50 @@ export function TransactionsPage() {
   }
 
   /**
+   * Opens the details of an entry or closes them. Replaces the history entry like {@link changeFilter}.
+   *
+   * @param id - The entry's number, or null to close the details.
+   */
+  function setOpen(id: number | null) {
+    const next = new URLSearchParams(searchParams)
+    if (id === null) {
+      next.delete('open')
+    } else {
+      next.set('open', String(id))
+    }
+    setSearchParams(next, { replace: true })
+  }
+
+  /**
+   * Opens an entry from the list and moves the focus into the panel. A panel that is not there yet takes it by itself.
+   *
+   * @param id - The entry's number.
+   */
+  function openEntry(id: number) {
+    setOpen(id)
+    panel.current?.focus()
+  }
+
+  /** Closes the panel and moves the focus back to the entry, if the list still shows it. */
+  function closeEntry() {
+    setOpen(null)
+    document.getElementById(`entry-${openId}`)?.focus()
+  }
+
+  /**
+   * Opens an entry if the user clicked its row, but not if the click was meant for a control in it.
+   *
+   * @param event - The click. React also reports those in menus of the row, which are elsewhere in the document.
+   * @param id - The entry's number.
+   */
+  function clickRow(event: MouseEvent<HTMLTableRowElement>, id: number) {
+    const target = event.target as Element
+    if (event.currentTarget.contains(target) && !target.closest('button, input')) {
+      openEntry(id)
+    }
+  }
+
+  /**
    * Filters by the chosen entry of the category menu.
    *
    * @param value - A category's id, possibly with {@link withoutSubcategories}, {@link uncategorized}, or null for all.
@@ -173,8 +227,8 @@ export function TransactionsPage() {
    * @param categoryId - The category, or null for none.
    * @returns Whether all of them were saved.
    */
-  const assign = useCallback(
-    async (ids: number[], categoryId: number | null) => {
+  const assign: AssignCategory = useCallback(
+    async (ids, categoryId) => {
       setActionError(undefined)
       try {
         // shortcut: one request per transaction, add a bulk endpoint when users assign hundreds at once.
@@ -243,7 +297,7 @@ export function TransactionsPage() {
   const shownSelected = list?.transactions.filter((entry) => selectedIds.has(entry.id)).length ?? 0
   const allSelected = shownSelected > 0 && shownSelected === list?.transactions.length
 
-  return (
+  const page = (
     <Stack gap={28}>
       <Group justify="space-between">
         <Title order={1}>Umsätze</Title>
@@ -394,8 +448,8 @@ export function TransactionsPage() {
           {list.total === 0 ? (
             <Text py={32}>Kein Umsatz passt zu diesen Filtern. Ändere die Suche oder setze die Filter zurück.</Text>
           ) : (
-            <Table.ScrollContainer minWidth={900}>
-              <Table>
+            <Table.ScrollContainer minWidth={openId === null ? 900 : 0}>
+              <Table className={openId === null ? undefined : 'compact'}>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th w="4%">
@@ -409,14 +463,29 @@ export function TransactionsPage() {
                     </Table.Th>
                     <SortableHeading w="11%" column="date" label="Datum" {...order} />
                     <SortableHeading w="27%" column="counterparty" label="Gegenüber und Zweck" {...order} />
-                    <SortableHeading w="11%" column="account" label="Konto" {...order} />
-                    <SortableHeading w="35%" column="category" label="Kategorie" {...order} />
+                    <SortableHeading w="11%" column="account" label="Konto" className="wide" {...order} />
+                    <SortableHeading w="33%" column="category" label="Kategorie" className="wide" {...order} />
                     <SortableHeading w="12%" column="amount" label="Betrag" className="amount" {...order} />
+                    <Table.Th w="3%" />
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
                   {list.transactions.map((transaction) => (
-                    <Table.Tr key={transaction.id}>
+                    <Table.Tr
+                      key={transaction.id}
+                      className={
+                        transaction.transferAccountName !== null
+                          ? undefined
+                          : transaction.id === openId
+                            ? 'openable open'
+                            : 'openable'
+                      }
+                      onClick={
+                        transaction.transferAccountName === null
+                          ? (event) => clickRow(event, transaction.id)
+                          : undefined
+                      }
+                    >
                       <Table.Td>
                         <Checkbox
                           aria-label={`Auswählen: ${describe(transaction)}`}
@@ -433,13 +502,27 @@ export function TransactionsPage() {
                       </Table.Td>
                       <Table.Td c="dimmed">{formatDate(transaction.bookingDate)}</Table.Td>
                       <Table.Th scope="row">
-                        <Text fw={600}>{nameOf(transaction)}</Text>
-                        <Text size="xs" c="dimmed">
-                          {transaction.purpose}
+                        {transaction.transferAccountName === null ? (
+                          <UnstyledButton
+                            id={`entry-${transaction.id}`}
+                            className="rowButton"
+                            aria-label={`${transaction.counterparty}, ${amountOf(transaction)}, Details`}
+                            aria-expanded={transaction.id === openId}
+                            onClick={() => openEntry(transaction.id)}
+                          >
+                            {transaction.counterparty}
+                          </UnstyledButton>
+                        ) : (
+                          <Text fw={600}>{nameOf(transaction)}</Text>
+                        )}
+                        <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                          {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
                         </Text>
                       </Table.Th>
-                      <Table.Td c="dimmed">{accountsOf(transaction)}</Table.Td>
-                      <Table.Td>
+                      <Table.Td c="dimmed" className="wide">
+                        {accountsOf(transaction)}
+                      </Table.Td>
+                      <Table.Td className="wide">
                         {transaction.transferAccountName === null ? (
                           <Categorization transaction={transaction} options={options} onAssign={assign} />
                         ) : transaction.halfKnown ? (
@@ -454,6 +537,24 @@ export function TransactionsPage() {
                           <Text size="xs" c="dimmed">
                             Vorgemerkt
                           </Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td pr={0}>
+                        {transaction.transferAccountName === null && (
+                          <svg
+                            width="16"
+                            height="16"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="var(--edge)"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            style={{ display: 'block', marginLeft: 'auto' }}
+                          >
+                            <path d="M6 3.5 10.5 8 6 12.5" />
+                          </svg>
                         )}
                       </Table.Td>
                     </Table.Tr>
@@ -475,6 +576,22 @@ export function TransactionsPage() {
         </Stack>
       )}
     </Stack>
+  )
+
+  return (
+    <>
+      {page}
+      {openId !== null && (
+        <DetailPanel
+          ref={panel}
+          id={openId}
+          version={version}
+          options={options}
+          onAssign={assign}
+          onClose={closeEntry}
+        />
+      )}
+    </>
   )
 }
 
@@ -551,13 +668,30 @@ const describe = (entry: Transaction) =>
     amountOf(entry),
   ].join(' · ')
 
+/**
+ * Describes an entry below its name in the compact list, which has no columns for the account and category.
+ *
+ * @param entry - The transaction or transfer.
+ * @param options - The names of all categories.
+ * @returns The category's name, with the confidence if the AI is uncertain, or the accounts of a transfer.
+ */
+function describeCompactly(entry: Transaction, options: CategoryOption[]) {
+  if (entry.transferAccountName !== null) {
+    return accountsOf(entry)
+  }
+  if (entry.categoryId === null) {
+    return 'Ohne Kategorie'
+  }
+  const name = options.find((option) => option.value === String(entry.categoryId))?.label ?? ''
+  return entry.uncertain ? `${name}, ${entry.confidence} % sicher` : name
+}
+
 /** The content of a {@link Categorization}. */
 interface CategorizationProps {
   transaction: Transaction
-  /** The categories to choose from, as in a Mantine select. */
-  options: { value: string; label: string }[]
-  /** Saves a category for some transactions. Must not reject. */
-  onAssign: (ids: number[], categoryId: number | null) => Promise<boolean>
+  /** The categories to choose from. */
+  options: CategoryOption[]
+  onAssign: AssignCategory
 }
 
 /**
