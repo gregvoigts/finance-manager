@@ -2,10 +2,12 @@ using System.Security.Claims;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 
 namespace FinanceManager.Accounts;
 
+/// <summary>The endpoints for the accounts of a user and their balances.</summary>
 public static class AccountEndpoints
 {
     private const decimal MaxBalance = 999_999_999_999.99m;
@@ -30,10 +32,17 @@ public static class AccountEndpoints
     /// Returns the booked balances at the end of the given date. Without one, they include every booked movement.
     /// The projected balances add all pending movements, whatever their date. The gaps do not depend on the given date.
     /// </summary>
+    /// <param name="user">The logged-in user, who sees only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <param name="date">The day of the booked balances, or null for the current ones.</param>
+    /// <returns>
+    /// The accounts by name, each with its IBANs in the order they were added, and the sums of the balances.
+    /// </returns>
     private static async Task<object> GetOverviewAsync(
         ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken, DateOnly? date = null)
     {
-        var userId = user.GetId();
+        int userId = user.GetId();
         var accounts = await db.Accounts
             .Where(account => account.UserId == userId)
             .OrderBy(account => account.Name).ThenBy(account => account.Id)
@@ -42,34 +51,38 @@ public static class AccountEndpoints
                 Account = account,
                 Newest = account.ReportedBalances.OrderByDescending(balance => balance.Date).First(),
             })
-            .Select(x => new
+            .Select(row => new
             {
-                x.Account.Id,
-                x.Account.Name,
-                x.Account.Iban,
-                x.Newest,
-                Later = x.Account.MovementSides
-                    .Where(side => !side.Pending && side.BookingDate > x.Newest.Date && (date == null || side.BookingDate <= date))
+                row.Account.Id,
+                row.Account.Name,
+                Ibans = row.Account.Ibans.OrderBy(iban => iban.Id).Select(iban => iban.Iban).ToList(),
+                row.Newest,
+                Later = row.Account.MovementSides
+                    .Where(side => !side.Pending && side.BookingDate > row.Newest.Date
+                        && (date == null || side.BookingDate <= date))
                     .Sum(side => side.Amount),
-                Undone = x.Account.MovementSides
-                    .Where(side => !side.Pending && side.BookingDate <= x.Newest.Date && side.BookingDate > date)
+                Undone = row.Account.MovementSides
+                    .Where(side => !side.Pending && side.BookingDate <= row.Newest.Date && side.BookingDate > date)
                     .Sum(side => side.Amount),
-                Pending = x.Account.MovementSides.Where(side => side.Pending).Sum(side => side.Amount),
-                LastBookingDate = x.Account.MovementSides.Where(side => !side.Pending).Max(side => (DateOnly?)side.BookingDate),
+                Pending = row.Account.MovementSides.Where(side => side.Pending).Sum(side => side.Amount),
+                LastBookingDate = row.Account.MovementSides
+                    .Where(side => !side.Pending)
+                    .Max(side => (DateOnly?)side.BookingDate),
             })
             .ToListAsync(cancellationToken);
         var gaps = await BalanceGap.FindAsync(db.Accounts.Where(account => account.UserId == userId), cancellationToken);
         var balances = accounts.Select(account =>
         {
-            var balance = account.Newest.Amount + account.Later - account.Undone;
+            decimal balance = account.Newest.Amount + account.Later - account.Undone;
             return new
             {
                 account.Id,
                 account.Name,
-                account.Iban,
+                account.Ibans,
                 Balance = balance,
                 ProjectedBalance = balance + account.Pending,
-                BalanceDate = date ?? (account.LastBookingDate > account.Newest.Date ? account.LastBookingDate : account.Newest.Date),
+                BalanceDate = date
+                    ?? (account.LastBookingDate > account.Newest.Date ? account.LastBookingDate : account.Newest.Date),
                 ReportedBalance = account.Newest.Amount,
                 ReportedDate = account.Newest.Date,
                 BalanceGaps = gaps[account.Id],
@@ -83,10 +96,16 @@ public static class AccountEndpoints
         };
     }
 
+    /// <summary>Creates an account with at most one IBAN and its first reported balance.</summary>
+    /// <param name="input">The account. A blank IBAN means none.</param>
+    /// <param name="user">The logged-in user, who will own the account.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is saved.</param>
+    /// <returns>204, 400 for invalid input, or 409 if the user already has the IBAN.</returns>
     private static async Task<IResult> CreateAsync(
         NewAccount input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
-        var name = input.Name?.Trim() ?? "";
+        string name = input.Name?.Trim() ?? "";
         if ((Names.Check(name) ?? CheckBalance(input.Balance, input.BalanceDate)) is { } problem)
         {
             return problem;
@@ -96,16 +115,21 @@ public static class AccountEndpoints
         {
             UserId = user.GetId(),
             Name = name,
-            Iban = string.IsNullOrWhiteSpace(input.Iban) ? null : input.Iban,
             ReportedBalances = { new ReportedBalance { Date = input.BalanceDate!.Value, Amount = input.Balance!.Value } },
         };
-        if (account.Iban is not null && !Account.IsValidIban(account.Iban))
+        if (!string.IsNullOrWhiteSpace(input.Iban))
         {
-            return Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
+            var iban = new AccountIban { Iban = input.Iban };
+            if (!Account.IsValidIban(iban.Iban))
+            {
+                return Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
+            }
+
+            account.Ibans.Add(iban);
         }
 
         // An import running at the same time could otherwise add transactions that the conversion does not see.
-        await using var transaction = await db.BeginExclusiveAsync(account.UserId, cancellationToken);
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(account.UserId, cancellationToken);
         if (await AddAsync(db, account, cancellationToken) is { } conflict)
         {
             return conflict;
@@ -117,8 +141,12 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Saves a new account and turns the existing transactions with its IBAN into transfers, which have no category.
-    /// Returns a problem if the user already has an account with the same IBAN. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>.
+    /// Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>.
     /// </summary>
+    /// <param name="db">The database.</param>
+    /// <param name="account">The new account with its IBAN, if it has one.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>Null, or a problem if the user already has an account with the same IBAN.</returns>
     public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
     {
         db.Accounts.Add(account);
@@ -126,19 +154,21 @@ public static class AccountEndpoints
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             return Results.Problem("Es gibt schon ein Konto mit dieser IBAN.", statusCode: 409);
         }
 
-        var known = await db.MovementSides
+        string[] ibans = [.. account.Ibans.Select(iban => iban.Iban)];
+        List<MovementSide> known = await db.MovementSides
             .Where(side => side.Account.UserId == account.UserId
-                && side.CounterpartyIban == account.Iban
+                && ibans.Contains(side.CounterpartyIban)
                 && side.Movement.Sides.Count == 1)
-            .Include(side => side.Account)
+            .Include(side => side.Account.Ibans)
             .Include(side => side.Movement)
             .ToListAsync(cancellationToken);
-        foreach (var side in known)
+        foreach (MovementSide side in known)
         {
             side.Movement.Sides.Add(MovementSide.CreateUnknown(account, side));
             side.Movement.RemoveCategory();
@@ -182,19 +212,24 @@ public static class AccountEndpoints
 
     /// <summary>
     /// Deletes an account with its transactions. A transfer loses only this account's side, which makes it a transaction
-    /// of the other account.
+    /// of the other account. The account's IBANs can then be used again.
     /// </summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="user">The logged-in user, who can delete only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is deleted.</param>
+    /// <returns>204, or 404 if the user has no such account.</returns>
     private static async Task<IResult> DeleteAsync(
         int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
-        var userId = user.GetId();
-        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        int userId = user.GetId();
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
         await db.Movements
             .Where(movement => movement.Sides.Count == 1
                 && movement.Sides.Any(side => side.AccountId == id && side.Account.UserId == userId))
             .ExecuteDeleteAsync(cancellationToken);
-        // The database deletes the account's sides and reported balances with it.
-        var deleted = await db.Accounts
+        // The database deletes the account's IBANs, sides and reported balances with it.
+        int deleted = await db.Accounts
             .Where(account => account.Id == id && account.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

@@ -5,33 +5,53 @@ using static FinanceManager.Tests.TestApi;
 
 namespace FinanceManager.Tests;
 
+/// <summary>Creating, listing and changing accounts and reporting their balances.</summary>
+/// <param name="app">The app under test.</param>
 public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Iban = "DE02120300000000202051";
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
-    private record Account(int Id, string Name, string? Iban, decimal Balance, DateOnly BalanceDate);
+    /// <summary>An account in the overview.</summary>
+    /// <param name="Id">The account's number.</param>
+    /// <param name="Name">The account's name.</param>
+    /// <param name="Ibans">The account's IBANs, empty without one.</param>
+    /// <param name="Balance">The booked balance in euros.</param>
+    /// <param name="BalanceDate">The date of the balance.</param>
+    private record Account(int Id, string Name, string[] Ibans, decimal Balance, DateOnly BalanceDate);
 
+    /// <summary>All accounts of the user.</summary>
+    /// <param name="Accounts">The accounts.</param>
+    /// <param name="Total">The sum of their balances in euros.</param>
     private record Overview(Account[] Accounts, decimal Total);
 
+    /// <summary>The overview lists the accounts by name, each with a list of its normalized IBANs.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Overview_shows_each_account_and_the_total()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         Assert.Equal(0, (await GetOverviewAsync(client)).Total);
 
         await CreateAccountAsync(client, " Girokonto ", "de02 1203 0000 0000 2020 51", 200.55m, "2026-12-22");
         await CreateAccountAsync(client, "Bargeld", "", -0.10m, "2026-12-01");
 
-        var overview = await GetOverviewAsync(client);
+        Overview overview = await GetOverviewAsync(client);
         Assert.Equal(200.45m, overview.Total);
         Assert.Collection(
             overview.Accounts,
-            cash => Assert.Equal(("Bargeld", null, -0.10m), (cash.Name, cash.Iban, cash.Balance)),
-            giro => Assert.Equal(
-                ("Girokonto", Iban, 200.55m, new DateOnly(2026, 12, 22)),
-                (giro.Name, giro.Iban, giro.Balance, giro.BalanceDate)));
+            cash =>
+            {
+                Assert.Equal(("Bargeld", -0.10m), (cash.Name, cash.Balance));
+                Assert.Empty(cash.Ibans);
+            },
+            giro =>
+            {
+                Assert.Equal(
+                    ("Girokonto", 200.55m, new DateOnly(2026, 12, 22)), (giro.Name, giro.Balance, giro.BalanceDate));
+                Assert.Equal([Iban], giro.Ibans);
+            });
     }
 
     [Fact]
@@ -102,22 +122,24 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal("Haushalt", (await GetOverviewAsync(client)).Accounts.Single().Name);
     }
 
+    /// <summary>Another user's account is neither listed nor changed, as if it did not exist.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task User_cannot_read_or_change_another_users_account()
     {
-        var owner = await app.LogInAsNewUserAsync();
+        HttpClient owner = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(owner, "Girokonto", Iban, 100, "2026-12-10");
-        var before = (await GetOverviewAsync(owner)).Accounts.Single();
-        var other = await app.LogInAsNewUserAsync();
+        Account before = (await GetOverviewAsync(owner)).Accounts.Single();
+        HttpClient other = await app.LogInAsNewUserAsync();
 
-        var visible = await GetOverviewAsync(other);
+        Overview visible = await GetOverviewAsync(other);
         Assert.Empty(visible.Accounts);
         Assert.Equal(0, visible.Total);
         Assert.Equal(HttpStatusCode.NotFound, (await RenameAsync(other, before.Id, "Meins")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await PostBalanceAsync(other, before.Id, 1, "2026-12-10")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await PostBalanceAsync(other, before.Id, 1, "2026-12-11")).StatusCode);
 
-        Assert.Equal(before, (await GetOverviewAsync(owner)).Accounts.Single());
+        Assert.Equivalent(before, (await GetOverviewAsync(owner)).Accounts.Single(), strict: true);
     }
 
     [Fact]

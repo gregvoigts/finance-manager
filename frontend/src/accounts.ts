@@ -9,10 +9,12 @@ export interface BalanceGap {
   difference: number
 }
 
+/** An account in the overview. */
 export interface Account {
   id: number
   name: string
-  iban: string | null
+  /** In the order they were added. Empty for an account without any. */
+  ibans: string[]
   /** The booked balance on balanceDate, calculated from the newest reported one. */
   balance: number
   balanceDate: string

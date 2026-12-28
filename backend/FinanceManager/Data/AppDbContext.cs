@@ -4,10 +4,13 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FinanceManager.Data;
 
+/// <summary>The app's database.</summary>
+/// <param name="options">How to connect to the database.</param>
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<AccountIban> AccountIbans => Set<AccountIban>();
     public DbSet<ReportedBalance> ReportedBalances => Set<ReportedBalance>();
     public DbSet<Movement> Movements => Set<Movement>();
     public DbSet<MovementSide> MovementSides => Set<MovementSide>();
@@ -31,6 +34,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         return transaction;
     }
 
+    /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<User>().HasIndex(user => user.Name).IsUnique();
@@ -40,11 +44,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<Category>().HasOne<User>().WithMany().HasForeignKey(category => category.UserId);
 
-        modelBuilder.Entity<Account>(account =>
-        {
-            account.HasOne<User>().WithMany().HasForeignKey(a => a.UserId);
-            // Accounts without an IBAN do not conflict, because Postgres treats nulls as distinct.
-            account.HasIndex(a => new { a.UserId, a.Iban }).IsUnique();
-        });
+        modelBuilder.Entity<Account>().HasOne<User>().WithMany().HasForeignKey(account => account.UserId);
+        // The key includes the user, so that an IBAN cannot have another user than its account.
+        modelBuilder.Entity<Account>().HasMany(account => account.Ibans).WithOne()
+            .HasForeignKey(iban => new { iban.AccountId, iban.UserId })
+            .HasPrincipalKey(account => new { account.Id, account.UserId });
     }
 }

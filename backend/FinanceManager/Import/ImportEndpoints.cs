@@ -5,9 +5,11 @@ using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FinanceManager.Import;
 
+/// <summary>The endpoint that imports statements.</summary>
 public static class ImportEndpoints
 {
     // The import page checks the same limit.
@@ -23,9 +25,16 @@ public static class ImportEndpoints
     /// Imports a statement completely or not at all. If its account is unknown and no name is given for it, nothing is
     /// saved and the answer contains the IBAN, so that the user can be asked for a name.
     /// </summary>
+    /// <param name="file">The statement as downloaded from the bank.</param>
+    /// <param name="accountName">The name for a new account, or null to be asked for one if needed.</param>
+    /// <param name="user">The logged-in user, who owns the account.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="categorization">Categorizes the new transactions afterwards.</param>
+    /// <param name="cancellationToken">Cancels the import, so that nothing is saved.</param>
+    /// <returns>The summary or the unknown IBAN, or a problem with a message for the user.</returns>
     private static async Task<IResult> ImportAsync(
-        IFormFile? file, [FromForm] string? accountName, ClaimsPrincipal user, AppDbContext db, CategorizationRunner categorization,
-        CancellationToken cancellationToken)
+        IFormFile? file, [FromForm] string? accountName, ClaimsPrincipal user, AppDbContext db,
+        CategorizationRunner categorization, CancellationToken cancellationToken)
     {
         if (file is null)
         {
@@ -44,16 +53,19 @@ public static class ImportEndpoints
         {
             statement = StatementParser.Parse(content.ToArray());
         }
-        catch (InvalidStatementException e)
+        catch (InvalidStatementException exception)
         {
-            return Results.Problem(e.Message, statusCode: 400);
+            return Results.Problem(exception.Message, statusCode: 400);
         }
 
-        var userId = user.GetId();
-        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        int userId = user.GetId();
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
 
-        var account = await db.Accounts.SingleOrDefaultAsync(
-            a => a.UserId == userId && a.Iban == statement.Iban, cancellationToken);
+        Account? account = await db.Accounts
+            .Include(known => known.Ibans)
+            .SingleOrDefaultAsync(
+                known => known.UserId == userId && known.Ibans.Any(iban => iban.Iban == statement.Iban),
+                cancellationToken);
         if (account is null)
         {
             if (accountName is null)
@@ -61,7 +73,12 @@ public static class ImportEndpoints
                 return Results.Ok(new { UnknownIban = statement.Iban });
             }
 
-            account = new Account { UserId = userId, Name = accountName.Trim(), Iban = statement.Iban };
+            account = new Account
+            {
+                UserId = userId,
+                Name = accountName.Trim(),
+                Ibans = { new AccountIban { Iban = statement.Iban } },
+            };
             if ((Names.Check(account.Name) ?? await AccountEndpoints.AddAsync(db, account, cancellationToken))
                 is { } problem)
             {
@@ -71,7 +88,7 @@ public static class ImportEndpoints
 
         await AccountEndpoints.SaveBalanceAsync(
             db, userId, account.Id, statement.BalanceDate, statement.Balance, cancellationToken);
-        var summary = await SaveRowsAsync(db, account, statement, cancellationToken);
+        object summary = await SaveRowsAsync(db, account, statement, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         categorization.Start(userId);
         return Results.Ok(summary);
@@ -166,22 +183,28 @@ public static class ImportEndpoints
     }
 
     /// <summary>
-    /// Adds a movement for each row that matched none: a half-known transfer if it names another account's IBAN,
-    /// otherwise a transaction. Returns the number of each.
+    /// Adds a movement for each row that matched none: a half-known transfer if it names an IBAN of another account,
+    /// otherwise a transaction. Does not save them yet.
     /// </summary>
+    /// <param name="db">The database.</param>
+    /// <param name="account">The statement's account with its IBANs.</param>
+    /// <param name="rows">The rows to add.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>The number of new transactions and of new transfers.</returns>
     private static async Task<(int Transactions, int Transfers)> AddNewAsync(
         AppDbContext db, Account account, List<StatementRow> rows, CancellationToken cancellationToken)
     {
-        var otherAccounts = await db.Accounts
-            .Where(other => other.UserId == account.UserId && other.Id != account.Id && other.Iban != null)
-            .ToDictionaryAsync(other => other.Iban!, cancellationToken);
+        Dictionary<string, Account> otherAccounts = await db.Accounts
+            .Where(other => other.UserId == account.UserId && other.Id != account.Id)
+            .SelectMany(other => other.Ibans, (other, iban) => new { Account = other, iban.Iban })
+            .ToDictionaryAsync(other => other.Iban, other => other.Account, cancellationToken);
         var transfers = 0;
-        foreach (var row in rows)
+        foreach (StatementRow row in rows)
         {
             var side = new MovementSide { Account = account, Counterparty = "", CounterpartyIban = "", Purpose = "" };
             Copy(db, row, side);
             var movement = new Movement { Sides = { side } };
-            if (otherAccounts.TryGetValue(row.CounterpartyIban, out var other))
+            if (otherAccounts.TryGetValue(row.CounterpartyIban, out Account? other))
             {
                 movement.Sides.Add(MovementSide.CreateUnknown(other, side));
                 transfers++;

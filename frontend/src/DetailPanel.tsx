@@ -253,7 +253,7 @@ function TransferDetails({ sides, accountIds }: { sides: EntrySide[]; accountIds
 }
 
 /**
- * Shows one account of a transfer and when the money moved there.
+ * Shows one account of a transfer with all its IBANs and when the money moved there.
  *
  * @param props - The account's role in the transfer and its side.
  * @returns The section.
@@ -263,9 +263,10 @@ function AccountFacts({ title, side }: { title: string; side: EntrySide }) {
     <Facts title={title}>
       <Fact name="Konto">{side.accountName}</Fact>
       <Fact name="IBAN">
-        {side.accountIban ? (
-          <CopyableIban iban={side.accountIban} label={`IBAN von ${side.accountName} kopieren`} />
-        ) : (
+        {side.accountIbans.map((iban) => (
+          <CopyableIban key={iban} iban={iban} label={`IBAN ${formatIban(iban)} von ${side.accountName} kopieren`} />
+        ))}
+        {side.accountIbans.length === 0 && (
           <Text span c="dimmed">
             Nicht hinterlegt
           </Text>

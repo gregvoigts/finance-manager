@@ -6,6 +6,8 @@ using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
 
+/// <summary>Importing statements, apart from transfers and pending movements.</summary>
+/// <param name="app">The app under test.</param>
 public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string OtherIban = "DE89370400440532013000";
@@ -14,8 +16,17 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
     private record ImportResult(string? UnknownIban, string? AccountName, int New, int AlreadyKnown);
 
+    /// <summary>An account in the overview.</summary>
+    /// <param name="Id">The account's number.</param>
+    /// <param name="Name">The account's name.</param>
+    /// <param name="Ibans">The account's IBANs, empty without one.</param>
+    /// <param name="Balance">The booked balance in euros.</param>
+    /// <param name="BalanceDate">The date of the balance.</param>
+    /// <param name="ReportedBalance">The newest reported balance in euros.</param>
+    /// <param name="ReportedDate">The date of the newest reported balance.</param>
     private record Account(
-        int Id, string Name, string? Iban, decimal Balance, DateOnly BalanceDate, decimal ReportedBalance, DateOnly ReportedDate);
+        int Id, string Name, string[] Ibans, decimal Balance, DateOnly BalanceDate, decimal ReportedBalance,
+        DateOnly ReportedDate);
 
     private record Overview(Account[] Accounts, decimal Total);
 
@@ -25,12 +36,18 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
     private record TransactionList(Transaction[] Transactions, int Total);
 
+    /// <summary>
+    /// The first import of an account asks for its name. With a valid one, it creates the account with the statement's
+    /// IBAN and adds the rows.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Unknown_iban_offers_to_create_the_account_and_saves_nothing_before()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         // The row's IBAN is just as unknown, but only the statement's own one is offered.
-        var file = Create("22.12.2026", "200,55", Out("21.12.26", "Bäckerei", "-27"), In("01.12.26", "Beispiel GmbH", "1.000,00"));
+        byte[] file = Create(
+            "22.12.2026", "200,55", Out("21.12.26", "Bäckerei", "-27"), In("01.12.26", "Beispiel GmbH", "1.000,00"));
 
         Assert.Equal(Iban, (await ImportAsync(client, file)).UnknownIban);
         Assert.Empty((await GetOverviewAsync(client)).Accounts);
@@ -39,10 +56,10 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
         Assert.Equal(new ImportResult(null, "Girokonto", 2, 0), await ImportAsync(client, file, " Girokonto "));
 
-        var account = (await GetOverviewAsync(client)).Accounts.Single();
+        Account account = (await GetOverviewAsync(client)).Accounts.Single();
         Assert.Equal(
-            ("Girokonto", Iban, 200.55m, new DateOnly(2026, 12, 22)),
-            (account.Name, account.Iban, account.Balance, account.BalanceDate));
+            ("Girokonto", 200.55m, new DateOnly(2026, 12, 22)), (account.Name, account.Balance, account.BalanceDate));
+        Assert.Equal([Iban], account.Ibans);
         Assert.Collection(
             (await ListAsync(client)).Transactions,
             bakery => Assert.Equal(

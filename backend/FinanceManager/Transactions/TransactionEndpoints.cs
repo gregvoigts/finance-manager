@@ -263,7 +263,8 @@ public static class TransactionEndpoints
     /// <param name="cancellationToken">Cancels the queries.</param>
     /// <returns>
     /// The categorization and the Sides: one for a transaction, two for a transfer with the sender first. A side's
-    /// Original is null while no statement of its account has shown it. 404 if the user has no such entry.
+    /// AccountIbans are in the order they were added, and its Original is null while no statement of its account
+    /// has shown it. 404 if the user has no such entry.
     /// </returns>
     private static async Task<IResult> GetAsync(
         int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
@@ -286,7 +287,10 @@ public static class TransactionEndpoints
                     {
                         side.AccountId,
                         AccountName = side.Account.Name,
-                        AccountIban = side.Account.Iban,
+                        AccountIbans = side.Account.Ibans
+                            .OrderBy(iban => iban.Id)
+                            .Select(iban => iban.Iban)
+                            .ToList(),
                         side.BookingDate,
                         side.ValueDate,
                         side.Pending,

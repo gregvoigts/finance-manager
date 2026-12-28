@@ -21,7 +21,7 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <summary>One account's view of the entry. See the endpoint for the values.</summary>
     /// <param name="AccountId">The account's number.</param>
     /// <param name="AccountName">The account's name.</param>
-    /// <param name="AccountIban">The account's IBAN, or null without one.</param>
+    /// <param name="AccountIbans">The account's IBANs, empty without one.</param>
     /// <param name="BookingDate">The booking date.</param>
     /// <param name="ValueDate">The value date.</param>
     /// <param name="Pending">Whether the bank has only announced the entry.</param>
@@ -31,8 +31,8 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="Purpose">The purpose.</param>
     /// <param name="Original">The statement row, or null without one.</param>
     private record Side(
-        int AccountId, string AccountName, string? AccountIban, DateOnly BookingDate, DateOnly ValueDate, bool Pending,
-        decimal Amount, string Counterparty, string CounterpartyIban, string Purpose, string[]? Original);
+        int AccountId, string AccountName, string[] AccountIbans, DateOnly BookingDate, DateOnly ValueDate,
+        bool Pending, decimal Amount, string Counterparty, string CounterpartyIban, string Purpose, string[]? Original);
 
     /// <summary>The endpoint's answer.</summary>
     /// <param name="Id">The entry's number.</param>
@@ -89,9 +89,10 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
         Side side = Assert.Single(details.Sides);
         Assert.Equal(
             new Side(
-                side.AccountId, "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), true, -1009.50m,
+                side.AccountId, "Giro", [], new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), true, -1009.50m,
                 "Kino", "DE89370400440532013000", "Film", null),
-            side with { Original = null });
+            side with { AccountIbans = [], Original = null });
+        Assert.Equal([Iban], side.AccountIbans);
         Assert.Equal(
             [
                 "10.12.26", "12.12.26", "Vorgemerkt", "Erika Beispiel", "Kino", "Film", "Ausgang",
@@ -129,13 +130,14 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(
             [
                 new Side(
-                    ids["Giro"], "Giro", Iban, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 11), true, -100,
+                    ids["Giro"], "Giro", [], new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 11), true, -100,
                     "Erika Sparkonto", Savings, "Rate", null),
                 new Side(
-                    ids["Sparen"], "Sparen", Savings, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false,
+                    ids["Sparen"], "Sparen", [], new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false,
                     100, "Erika Girokonto", Iban, "Eingang Rate", null),
             ],
-            details.Sides.Select(side => side with { Original = null }));
+            details.Sides.Select(side => side with { AccountIbans = [], Original = null }));
+        Assert.Equal([[Iban], [Savings]], details.Sides.Select(side => side.AccountIbans));
         Assert.Equal(["10.12.26", "12.12.26"], details.Sides.Select(side => side.Original![0]));
     }
 
@@ -157,7 +159,8 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
 
         Assert.Equal(
             [("Giro", Iban, -100m, false), ("Sparen", Savings, 100m, true)],
-            details.Sides.Select(side => (side.AccountName, side.AccountIban, side.Amount, side.Original is not null)));
+            details.Sides.Select(side => (
+                side.AccountName, Assert.Single(side.AccountIbans), side.Amount, side.Original is not null)));
         Assert.All(details.Sides, side => Assert.Equal(
             (new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), false, "Eingang Rate"),
             (side.BookingDate, side.ValueDate, side.Pending, side.Purpose)));

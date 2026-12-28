@@ -30,9 +30,6 @@ namespace FinanceManager.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<string>("Iban")
-                        .HasColumnType("text");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -45,10 +42,37 @@ namespace FinanceManager.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Accounts");
+                });
+
+            modelBuilder.Entity("FinanceManager.Data.AccountIban", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Iban")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "UserId");
+
                     b.HasIndex("UserId", "Iban")
                         .IsUnique();
 
-                    b.ToTable("Accounts");
+                    b.ToTable("AccountIbans");
                 });
 
             modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
@@ -241,6 +265,16 @@ namespace FinanceManager.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("FinanceManager.Data.AccountIban", b =>
+                {
+                    b.HasOne("FinanceManager.Data.Account", null)
+                        .WithMany("Ibans")
+                        .HasForeignKey("AccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FinanceManager.Data.AiSettings", b =>
                 {
                     b.HasOne("FinanceManager.Data.User", null)
@@ -304,6 +338,8 @@ namespace FinanceManager.Data.Migrations
 
             modelBuilder.Entity("FinanceManager.Data.Account", b =>
                 {
+                    b.Navigation("Ibans");
+
                     b.Navigation("MovementSides");
 
                     b.Navigation("ReportedBalances");

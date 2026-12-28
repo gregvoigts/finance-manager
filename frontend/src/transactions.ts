@@ -52,7 +52,8 @@ export interface EntryDetails {
 export interface EntrySide {
   accountId: number
   accountName: string
-  accountIban: string | null
+  /** In the order they were added. Empty for an account without any. */
+  accountIbans: string[]
   bookingDate: string
   valueDate: string
   pending: boolean

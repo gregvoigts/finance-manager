@@ -39,6 +39,7 @@ public enum Categorizer
     Ai,
 }
 
+/// <summary>A movement as one account sees it.</summary>
 [PrimaryKey(nameof(MovementId), nameof(AccountId))]
 [Index(nameof(AccountId), nameof(BookingDate))]
 public class MovementSide
@@ -61,7 +62,7 @@ public class MovementSide
 
     public required string Counterparty { get; set; }
 
-    /// <summary>Normalized like <see cref="Account.Iban"/>; empty if the statement names none.</summary>
+    /// <summary>Normalized like <see cref="AccountIban.Iban"/>; empty if the statement names none.</summary>
     public required string CounterpartyIban { get; set; }
 
     public required string Purpose { get; set; }
@@ -74,6 +75,9 @@ public class MovementSide
     public string[]? Original { get; set; }
 
     /// <summary>Creates the unknown side of a transfer whose other side is known.</summary>
+    /// <param name="account">The account whose statement has not shown the transfer yet.</param>
+    /// <param name="known">The other side. Its account and that account's IBANs must be loaded.</param>
+    /// <returns>The new side, not yet part of the movement.</returns>
     public static MovementSide CreateUnknown(Account account, MovementSide known)
     {
         var side = new MovementSide
@@ -81,7 +85,7 @@ public class MovementSide
             Account = account,
             Counterparty = "",
             // This account's statement will name the same IBAN, so that its row finds this side.
-            CounterpartyIban = known.Account.Iban ?? "",
+            CounterpartyIban = known.Account.Ibans.MinBy(iban => iban.Id)?.Iban ?? "",
             Purpose = "",
         };
         side.Mirror(known);

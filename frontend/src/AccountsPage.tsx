@@ -8,8 +8,8 @@ import { BalanceGapWarning } from './BalanceGapWarning'
 type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Account }
 
 /**
- * Lists the accounts with their newest reported balance. The user can create, rename and delete them and report
- * balances.
+ * Lists the accounts with their IBANs and their newest reported balance. The user can create, rename and
+ * delete them and report balances.
  *
  * @returns The page.
  */
@@ -45,9 +45,16 @@ export function AccountsPage() {
             <Group justify="space-between" align="flex-start" gap="12px 32px">
               <div>
                 <Title order={2}>{account.name}</Title>
-                <Text c="dimmed" lts="0.02em">
-                  {account.iban ? formatIban(account.iban) : 'Ohne IBAN'}
-                </Text>
+                {account.ibans.map((iban) => (
+                  <Text key={iban} c="dimmed" lts="0.02em">
+                    {formatIban(iban)}
+                  </Text>
+                ))}
+                {account.ibans.length === 0 && (
+                  <Text c="dimmed" lts="0.02em">
+                    Ohne IBAN
+                  </Text>
+                )}
               </div>
               <Text component="div" ta="right" c="dimmed">
                 <Text fz={26} fw={700} lh={1.2} lts="-0.02em" c="var(--mantine-color-text)">
