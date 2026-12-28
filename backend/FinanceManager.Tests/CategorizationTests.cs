@@ -112,6 +112,8 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>Checks the category filter for a parent with and without its subcategories, and for none.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task List_is_filtered_by_category_with_its_subcategories_and_by_uncategorized()
     {
@@ -129,6 +131,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Film", "Zoo"], await PurposesAsync($"?categoryId={fun}"));
         Assert.Equal(["Film"], await PurposesAsync($"?categoryId={cinema}"));
         Assert.Equal(["Zoo"], await PurposesAsync($"?categoryId={fun}&search=zoo"));
+        Assert.Equal(["Zoo"], await PurposesAsync($"?categoryId={fun}&withoutSubcategories=true"));
         Assert.Equal(["offen"], await PurposesAsync("?uncategorized=true"));
 
         async Task<string[]> PurposesAsync(string query) => [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];

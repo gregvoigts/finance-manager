@@ -5,15 +5,24 @@ import { api } from './api'
 import { Layout } from './Layout'
 import { LoginPage } from './LoginPage'
 
+/** Who is logged in. */
 interface Session {
+  /** There is no user yet, so the first one has to be created. */
   setupRequired: boolean
+  /** Null if nobody is logged in. */
   userName: string | null
 }
 
+/**
+ * The whole app: the login, or the pages once the user is logged in.
+ *
+ * @returns The app, or a loading indicator until the session is known.
+ */
 export function App() {
   const [session, setSession] = useState<Session>()
   const [error, setError] = useState<string>()
 
+  /** Asks the backend again who is logged in. Rejects with a message for the user if that fails. */
   const loadSession = async () => setSession(await api<Session>('/session'))
 
   useEffect(() => {
@@ -37,7 +46,8 @@ export function App() {
   }
 
   return (
-    <BrowserRouter>
+    // Inputs whose value is in the address, such as the search, would lose keystrokes if transitions delayed it.
+    <BrowserRouter useTransitions={false}>
       <Layout userName={session.userName} />
     </BrowserRouter>
   )

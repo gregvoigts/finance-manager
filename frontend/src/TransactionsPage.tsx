@@ -1,45 +1,46 @@
-import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
 import { AiCategorization } from './AiCategorization'
 import { api, useApi } from './api'
-import { categoryOptions, useCategories } from './categories'
+import { categoryFilterOptions, categoryOptions, useCategories, withoutSubcategories } from './categories'
 import type { Transaction, TransactionList } from './transactions'
 
 const pageSize = 200
 /** The value in the category menus that is not a category's id. */
 const uncategorized = 'uncategorized'
 
-const emptyFilter = {
-  search: '',
-  accountId: '',
-  from: '',
-  to: '',
-  pending: '',
-  categoryId: '',
-  uncategorized: '',
-  ai: '',
-  uncertain: '',
-}
+/** The filters, named alike in the address and in the backend's API. Only `accountId` can occur several times. */
+const filterNames = [
+  'search',
+  'accountId',
+  'from',
+  'to',
+  'pending',
+  'categoryId',
+  'withoutSubcategories',
+  'uncategorized',
+  'ai',
+  'uncertain',
+] as const
+
+type FilterName = (typeof filterNames)[number]
 
 /**
  * Lists transactions and transfers. The user can filter them, assign categories and merge two entries into a transfer.
- * The address can preset the filters `uncertain` and `uncategorized`.
+ * The address holds the filters that are set, so that a reload or a bookmark shows the same list.
  *
  * @returns The page.
  */
 export function TransactionsPage() {
   const { overview, error: accountsError } = useOverview()
-  const [searchParams] = useSearchParams()
-  const [filter, setFilter] = useState({
-    ...emptyFilter,
-    uncertain: searchParams.get('uncertain') ?? '',
-    uncategorized: searchParams.get('uncategorized') ?? '',
-  })
+  const [searchParams, setSearchParams] = useSearchParams()
   const { categories, error: categoriesError } = useCategories()
   const options = useMemo(() => categoryOptions(categories ?? []), [categories])
+  const filterOptions = useMemo(() => categoryFilterOptions(categories ?? []), [categories])
+  const accountOptions = overview?.accounts.map((account) => ({ value: String(account.id), label: account.name })) ?? []
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((current) => current + 1), [])
   const [limit, setLimit] = useState(pageSize)
@@ -53,7 +54,10 @@ export function TransactionsPage() {
   const { data: pendingOnes } = useApi<TransactionList>('/transactions?pending=true&limit=0', version)
   const { data: aiOnes } = useApi<TransactionList>('/transactions?ai=true&limit=0', version)
 
-  const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value))
+  const query = new URLSearchParams(
+    [...searchParams].filter(([name, value]) => value && filterNames.some((filterName) => filterName === name)),
+  )
+  const filtered = query.size > 0
   query.set('limit', String(limit))
   const [debouncedQuery] = useDebouncedValue(query.toString(), 250)
 
@@ -79,13 +83,45 @@ export function TransactionsPage() {
   }, [debouncedQuery, version])
 
   /**
-   * Changes some of the filters and shows the first entries again.
+   * Reads a filter that has at most one value.
    *
-   * @param change - The new values of the filters to change.
+   * @param name - The filter.
+   * @returns Its value, empty if it is not set.
    */
-  function changeFilter(change: Partial<typeof filter>) {
-    setFilter((current) => ({ ...current, ...change }))
+  const filterValue = (name: FilterName) => searchParams.get(name) ?? ''
+
+  /**
+   * Changes some of the filters and shows the first entries again. Replaces the history entry, so that one Back leaves
+   * the page.
+   *
+   * @param change - The new values of the filters to change. Empty ones are removed from the address.
+   */
+  function changeFilter(change: Partial<Record<FilterName, string | string[]>>) {
+    const next = new URLSearchParams(searchParams)
+    for (const [name, values] of Object.entries(change)) {
+      next.delete(name)
+      for (const value of [values].flat()) {
+        if (value) {
+          next.append(name, value)
+        }
+      }
+    }
+    setSearchParams(next, { replace: true })
     setLimit(pageSize)
+  }
+
+  /**
+   * Filters by the chosen entry of the category menu.
+   *
+   * @param value - A category's id, possibly with {@link withoutSubcategories}, {@link uncategorized}, or null for all.
+   */
+  function filterByCategory(value: string | null) {
+    const parentAlone = value?.endsWith(withoutSubcategories)
+    changeFilter({
+      categoryId: value === null || value === uncategorized ? '' : value.replace(withoutSubcategories, ''),
+      withoutSubcategories: parentAlone ? 'true' : '',
+      uncategorized: value === uncategorized ? 'true' : '',
+    })
   }
 
   /**
@@ -163,6 +199,8 @@ export function TransactionsPage() {
     }
   }
 
+  const chosenCategory =
+    filterValue('categoryId') + (filterValue('withoutSubcategories') === 'true' ? withoutSubcategories : '')
   const errorText = error ?? accountsError ?? categoriesError
   const selectedIds = new Set(selected.map((entry) => entry.id))
   const assignable = selected.filter((entry) => entry.transferAccountName === null)
@@ -182,31 +220,26 @@ export function TransactionsPage() {
             label="Suche"
             type="search"
             placeholder="Gegenüber, Zweck oder IBAN"
-            value={filter.search}
+            value={filterValue('search')}
             onChange={(event) => changeFilter({ search: event.currentTarget.value })}
           />
-          <Select
+          <MultiSelect
             flex="1 1 150px"
             label="Konto"
-            placeholder="Alle Konten"
-            data={overview?.accounts.map((account) => ({ value: String(account.id), label: account.name })) ?? []}
-            value={filter.accountId || null}
-            onChange={(accountId) => changeFilter({ accountId: accountId ?? '' })}
+            placeholder={searchParams.has('accountId') ? undefined : 'Alle Konten'}
+            data={accountOptions}
+            // Mantine would show the bare ids of accounts that are not loaded yet.
+            value={accountOptions.map(({ value }) => value).filter((id) => searchParams.getAll('accountId').includes(id))}
+            onChange={(accountId) => changeFilter({ accountId })}
             clearable
           />
           <Select
             flex="1 1 170px"
             label="Kategorie"
             placeholder="Alle Kategorien"
-            data={[{ value: uncategorized, label: 'Ohne Kategorie' }, ...options]}
-            value={filter.uncategorized ? uncategorized : filter.categoryId || null}
-            onChange={(value) =>
-              changeFilter(
-                value === uncategorized
-                  ? { categoryId: '', uncategorized: 'true' }
-                  : { categoryId: value ?? '', uncategorized: '' },
-              )
-            }
+            data={[{ value: uncategorized, label: 'Ohne Kategorie' }, ...filterOptions]}
+            value={filterValue('uncategorized') ? uncategorized : chosenCategory || null}
+            onChange={filterByCategory}
             searchable
             clearable
           />
@@ -214,14 +247,14 @@ export function TransactionsPage() {
             flex="1 1 145px"
             label="Von"
             type="date"
-            value={filter.from}
+            value={filterValue('from')}
             onChange={(event) => changeFilter({ from: event.currentTarget.value })}
           />
           <TextInput
             flex="1 1 145px"
             label="Bis"
             type="date"
-            value={filter.to}
+            value={filterValue('to')}
             onChange={(event) => changeFilter({ to: event.currentTarget.value })}
           />
         </Flex>
@@ -236,8 +269,8 @@ export function TransactionsPage() {
             <Button
               key={name}
               variant="default"
-              aria-pressed={filter[name] !== ''}
-              onClick={() => changeFilter({ [name]: filter[name] ? '' : 'true' })}
+              aria-pressed={filterValue(name) !== ''}
+              onClick={() => changeFilter({ [name]: filterValue(name) ? '' : 'true' })}
             >
               {label}
               <Text span c="dimmed" ml={8}>
@@ -245,8 +278,8 @@ export function TransactionsPage() {
               </Text>
             </Button>
           ))}
-          {Object.values(filter).some(Boolean) && (
-            <Button variant="subtle" onClick={() => changeFilter(emptyFilter)}>
+          {filtered && (
+            <Button variant="subtle" onClick={() => changeFilter(Object.fromEntries(filterNames.map((name) => [name, ''])))}>
               Filter zurücksetzen
             </Button>
           )}

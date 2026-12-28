@@ -667,6 +667,34 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(entries, await ListAsync(client));
     }
 
+    /// <summary>
+    /// Checks that the list accepts several accounts, leaves out the others and lists a transfer between two selected
+    /// accounts once, seen from the sender.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task List_is_filtered_by_several_accounts_and_shows_a_transfer_between_them_once()
+    {
+        var client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Sparrate"), Out("11.12.26", "Kino", "-9", "Film")));
+        await ImportAsync(client, Sparen(FromGiro("10.12.26", "Eingang"), In("12.12.26", "Bank", "3", "Zinsen")));
+        await ImportAsync(
+            client, CreateFor("DE44500105175407324931", "20.12.2026", "0", In("13.12.26", "Bank", "5", "Bonus")), "Depot");
+        int giro = await GetIdAsync(client, "Giro");
+        int savings = await GetIdAsync(client, "Sparen");
+        int depot = await GetIdAsync(client, "Depot");
+
+        Assert.Equal(["Zinsen", "Film", "Sparrate"], await PurposesAsync(giro, savings));
+        Assert.Equal(["Bonus", "Zinsen", "Eingang"], await PurposesAsync(savings, depot));
+        Assert.Equal(["Bonus", "Zinsen", "Film", "Sparrate"], await PurposesAsync());
+
+        async Task<string[]> PurposesAsync(params int[] accountIds)
+        {
+            string query = "?" + string.Join('&', accountIds.Select(id => $"accountId={id}"));
+            return [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
+        }
+    }
+
     [Fact]
     public async Task Merging_removes_the_categories_of_both_transactions()
     {

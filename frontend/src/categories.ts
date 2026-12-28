@@ -36,9 +36,35 @@ export function useCategories() {
   return { categories, error, reload }
 }
 
-/** Subcategories include their parent's name, so that a search for the parent finds them too. */
+/**
+ * Prepares categories for a menu that assigns one. Subcategories include their parent's name, so that a search for the
+ * parent finds them too.
+ *
+ * @param categories - The categories, in the order of the menu.
+ * @returns The options of a Mantine select, whose values are the categories' ids.
+ */
 export const categoryOptions = (categories: Category[]) =>
   categories.map(({ id, name, parentId }) => {
     const parent = categories.find((category) => category.id === parentId)
     return { value: String(id), label: parent ? `${parent.name} › ${name}` : name }
   })
+
+/** Follows a parent's id in the value of the option that leaves out its subcategories. */
+export const withoutSubcategories = '-only'
+
+/**
+ * Prepares categories for a menu that filters by one. Unlike in {@link categoryOptions}, each parent with subcategories
+ * is followed by an option for the parent alone.
+ *
+ * @param categories - All categories, each parent directly followed by its subcategories.
+ * @returns The options of a Mantine select. Their values are ids, for a parent alone with {@link withoutSubcategories}.
+ */
+export const categoryFilterOptions = (categories: Category[]) =>
+  categoryOptions(categories).flatMap((option) =>
+    categories.some((category) => String(category.parentId) === option.value)
+      ? [
+          option,
+          { value: option.value + withoutSubcategories, label: `${option.label} (ohne Unterkategorie)` },
+        ]
+      : [option],
+  )

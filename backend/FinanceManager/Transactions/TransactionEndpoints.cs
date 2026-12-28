@@ -20,20 +20,38 @@ public static class TransactionEndpoints
 
     /// <summary>
     /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
-    /// matches. A transfer is seen from the filtered account, otherwise from the sender if that side matches.
-    /// A parent category includes its subcategories. Transfers have no category but do not count as uncategorized.
-    /// Whether an AI categorization is uncertain depends on the current threshold.
+    /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient.
+    /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
+    /// on the current threshold.
     /// </summary>
+    /// <param name="user">The logged-in user, who sees only their own entries.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="accountId">The accounts whose entries are listed. Empty for all accounts.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <param name="search">A part of a counterparty, purpose, IBAN or, for a transfer, account name.</param>
+    /// <param name="from">The first booking date, or null for no limit.</param>
+    /// <param name="to">The last booking date, or null for no limit.</param>
+    /// <param name="pending">Whether to list only pending entries.</param>
+    /// <param name="categoryId">The category, with its subcategories, or null for all entries.</param>
+    /// <param name="withoutSubcategories">
+    /// Whether <paramref name="categoryId"/> leaves out its subcategories. No effect without a category.
+    /// </param>
+    /// <param name="uncategorized">Whether to list only transactions without a category.</param>
+    /// <param name="ai">Whether to list only transactions categorized by the AI.</param>
+    /// <param name="uncertain">Whether to list only transactions whose AI categorization is uncertain.</param>
+    /// <param name="limit">The highest number of entries to return.</param>
+    /// <returns>The entries as Transactions and the number of all matches as Total.</returns>
     private static async Task<object> ListAsync(
         ClaimsPrincipal user,
         AppDbContext db,
+        int[] accountId,
         CancellationToken cancellationToken,
         string? search = null,
-        int? accountId = null,
         DateOnly? from = null,
         DateOnly? to = null,
         bool pending = false,
         int? categoryId = null,
+        bool withoutSubcategories = false,
         bool uncategorized = false,
         bool ai = false,
         bool uncertain = false,
@@ -46,12 +64,13 @@ public static class TransactionEndpoints
             .SingleOrDefaultAsync(cancellationToken) ?? AiSettings.DefaultConfidenceThreshold;
         var sides = db.MovementSides.Where(side =>
             side.Account.UserId == userId
-            && (accountId == null || side.AccountId == accountId)
+            && (accountId.Length == 0 || accountId.Contains(side.AccountId))
             && (from == null || side.BookingDate >= from)
             && (to == null || side.BookingDate <= to)
             && (!pending || side.Pending)
             && (categoryId == null
-                || side.Movement.CategoryId == categoryId || side.Movement.Category!.ParentId == categoryId)
+                || side.Movement.CategoryId == categoryId
+                || (!withoutSubcategories && side.Movement.Category!.ParentId == categoryId))
             && (!uncategorized || (side.Movement.CategoryId == null && side.Movement.Sides.Count == 1))
             && (!ai || side.Movement.CategorizedBy == Categorizer.Ai)
             && (!uncertain || side.Movement.Confidence < threshold));
