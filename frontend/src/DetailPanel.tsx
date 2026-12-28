@@ -117,7 +117,7 @@ function StepButton({ label, path, onStep }: StepButtonProps) {
       size={44}
       aria-label={label}
       aria-disabled={!onStep}
-      data-disabled={!onStep || undefined}
+      style={onStep ? undefined : { background: 'none', cursor: 'default', opacity: 0.35 }}
       onClick={onStep}
     >
       <svg
