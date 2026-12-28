@@ -1,4 +1,17 @@
-import { Alert, Button, Flex, Group, List, Loader, Modal, NumberInput, Stack, Text, TextInput, Title } from '@mantine/core'
+import {
+  Alert,
+  Button,
+  Flex,
+  Group,
+  List,
+  Loader,
+  Modal,
+  NumberInput,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatDate, formatIban, formatMoney, useOverview, type Account } from './accounts'
 import { api } from './api'
@@ -20,6 +33,8 @@ export function AccountsPage() {
   const [managedId, setManagedId] = useState<number>()
   // Looked up in the overview, so that the dialog shows the new state after a change.
   const managed = overview?.accounts.find((account) => account.id === managedId)
+
+  /** Closes the form without saving. */
   const closeAction = () => setAction(undefined)
 
   return (
@@ -107,17 +122,52 @@ export function AccountsPage() {
   )
 }
 
-function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClose: () => void; onDeleted: () => Promise<void> }) {
-  const [counts, setCounts] = useState<{ transactions: number; transfers: number }>()
+/** What deleting an account changes. */
+interface DeletionPreview {
+  /** How many transactions are deleted. */
+  transactions: number
+  /** How many transfers become transactions of the other account. */
+  transfers: number
+}
+
+/** Which account a {@link DeleteModal} is about. */
+interface DeleteModalProps {
+  account: Account
+  onClose: () => void
+  /** Loads the accounts again. The dialog closes afterwards. */
+  onDeleted: () => Promise<void>
+}
+
+/**
+ * Asks whether to delete an account and says what is lost. Deleting is possible only once that is loaded.
+ *
+ * @param props - The account and what follows.
+ * @returns The open dialog.
+ */
+function DeleteModal({ account, onClose, onDeleted }: DeleteModalProps) {
+  const [counts, setCounts] = useState<DeletionPreview>()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    api<{ transactions: number; transfers: number }>(`/accounts/${account.id}/deletion`)
-      .then(setCounts)
-      .catch((e: Error) => setError(e.message))
+    let outdated = false
+    api<DeletionPreview>(`/accounts/${account.id}/deletion`)
+      .then((preview) => {
+        if (!outdated) {
+          setCounts(preview)
+        }
+      })
+      .catch((failure: Error) => {
+        if (!outdated) {
+          setError(failure.message)
+        }
+      })
+    return () => {
+      outdated = true
+    }
   }, [account.id])
 
+  /** Deletes the account and closes the dialog, or shows why that failed. */
   async function confirm() {
     setBusy(true)
     setError(undefined)
@@ -125,14 +175,19 @@ function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClos
       await api(`/accounts/${account.id}`, 'DELETE')
       await onDeleted()
       onClose()
-    } catch (e) {
-      setError((e as Error).message)
+    } catch (failure) {
+      setError((failure as Error).message)
       setBusy(false)
     }
   }
 
   return (
-    <Modal opened onClose={onClose} title={`Konto „${account.name}“ löschen?`} closeButtonProps={{ 'aria-label': 'Schließen' }}>
+    <Modal
+      opened
+      onClose={onClose}
+      title={`Konto „${account.name}“ löschen?`}
+      closeButtonProps={{ 'aria-label': 'Schließen' }}
+    >
       <Stack>
         {!counts && !error && <Loader aria-label="Wird geladen" />}
         {counts && (
@@ -143,7 +198,8 @@ function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClos
             <Text>
               {counts.transfers === 1
                 ? '1 Umbuchung wird zu einem Umsatz ohne Kategorie auf dem anderen Konto.'
-                : `${counts.transfers} Umbuchungen werden zu Umsätzen ohne Kategorie auf dem jeweils anderen Konto.`}{' '}
+                : `${counts.transfers} Umbuchungen werden zu Umsätzen ohne Kategorie auf dem jeweils anderen ` +
+                  'Konto.'}{' '}
               Die Kontostände der anderen Konten ändern sich nicht.
             </Text>
             <Text>Auch die gemeldeten Kontostände werden gelöscht. Das lässt sich nicht rückgängig machen.</Text>
@@ -200,8 +256,8 @@ function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
     setError(undefined)
     try {
       await change()
-    } catch (e) {
-      setError((e as Error).message)
+    } catch (failure) {
+      setError((failure as Error).message)
     }
     // Also after a failure, which can mean that the list is outdated.
     await onChanged()
@@ -356,8 +412,8 @@ function AccountForm({ action, onClose, onSaved }: AccountFormProps) {
       await send()
       await onSaved()
       onClose()
-    } catch (e) {
-      setError((e as Error).message)
+    } catch (failure) {
+      setError((failure as Error).message)
       setBusy(false)
     }
   }
@@ -429,7 +485,8 @@ function AccountForm({ action, onClose, onSaved }: AccountFormProps) {
       {action.kind !== 'rename' && (
         <Text id="account-hint" size="xs" c="dimmed" w="100%">
           {action.kind === 'create'
-            ? 'Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich. Eine IBAN lässt sich später hinzufügen.'
+            ? 'Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich. ' +
+              'Eine IBAN lässt sich später hinzufügen.'
             : 'Es gilt der Kontostand mit dem neuesten Datum. Ein weiterer für dasselbe Datum ersetzt den bisherigen.'}
         </Text>
       )}

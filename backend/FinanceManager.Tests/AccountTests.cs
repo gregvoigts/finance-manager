@@ -184,7 +184,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         int[] ids = [.. (await GetOverviewAsync(client)).Accounts.Select(account => account.Id)];
 
         HttpResponseMessage[] responses = await Task.WhenAll(
-            Enumerable.Range(0, 12).Select(i => PostIbanAsync(client, ids[i % 2], Iban)));
+            Enumerable.Range(0, 12).Select(request => PostIbanAsync(client, ids[request % 2], Iban)));
 
         Assert.Single(responses, response => response.StatusCode == HttpStatusCode.NoContent);
         Assert.Equal(11, responses.Count(response => response.StatusCode == HttpStatusCode.Conflict));

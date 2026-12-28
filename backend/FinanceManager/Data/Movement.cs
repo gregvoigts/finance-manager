@@ -19,10 +19,15 @@ public class Movement
     /// <summary>Null if and only if there is no category.</summary>
     public Categorizer? CategorizedBy { get; set; }
 
-    /// <summary>The AI's own estimate in percent of how likely its categorization is correct. Null if it made none.</summary>
+    /// <summary>
+    /// The AI's own estimate in percent of how likely its categorization is correct. Null if it made none.
+    /// </summary>
     public int? Confidence { get; set; }
 
-    /// <summary>Call it whenever a transaction becomes a transfer.</summary>
+    /// <summary>
+    /// Clears the category and everything known about its assignment. Call it whenever a transaction becomes a
+    /// transfer.
+    /// </summary>
     public void RemoveCategory()
     {
         CategoryId = null;
@@ -63,17 +68,18 @@ public class MovementSide
     public required string Counterparty { get; set; }
 
     /// <summary>
-    /// Normalized like <see cref="AccountIban.Iban"/>; empty if the statement names none. Null for an unknown side whose
-    /// other account had no IBAN, because no row, not even one without an IBAN, may be taken for that side by its IBAN.
+    /// Normalized like <see cref="AccountIban.Iban"/>; empty if the statement names none. Null for an unknown side
+    /// whose other account had no IBAN, because no row, not even one without an IBAN, may be taken for that side by its
+    /// IBAN.
     /// </summary>
     public required string? CounterpartyIban { get; set; }
 
     public required string Purpose { get; set; }
 
     /// <summary>
-    /// All columns of the statement row exactly as in the file, because later imports are matched against them. Null for
-    /// the unknown side of a half-known transfer: no statement of this account has shown the movement yet. It stays null
-    /// when the other account is deleted, so a transaction can also have none.
+    /// All columns of the statement row exactly as in the file, because later imports are matched against them. Null
+    /// for the unknown side of a half-known transfer: no statement of this account has shown the movement yet. It stays
+    /// null when the other account is deleted, so a transaction can also have none.
     /// </summary>
     public string[]? Original { get; set; }
 
@@ -96,10 +102,11 @@ public class MovementSide
     }
 
     /// <summary>
-    /// Makes this the unknown side, which uses the dates and status of the known one. Needs the known side's account.
-    /// Keeps the counterparty IBAN: the statements may name another one than the known account's if the user merged the
-    /// transfer, and a row that reappears must find this side.
+    /// Makes this the unknown side, which uses the dates and status of the known one. Keeps the counterparty IBAN: the
+    /// statements may name another one than the known account's if the user merged the transfer, and a row that
+    /// reappears must find this side.
     /// </summary>
+    /// <param name="known">The other side of the same movement. Its account must be loaded.</param>
     public void Mirror(MovementSide known)
     {
         BookingDate = known.BookingDate;

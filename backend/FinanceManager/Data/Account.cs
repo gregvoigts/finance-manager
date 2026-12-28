@@ -25,7 +25,7 @@ public partial class Account
     /// <param name="iban">The IBAN as typed, or a part of it. It need not be valid.</param>
     /// <returns>The form in which IBANs are stored and compared.</returns>
     public static string NormalizeIban(string iban) =>
-        string.Concat(iban.Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+        string.Concat(iban.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
 
     /// <summary>Checks the format of a normalized IBAN, not its checksum.</summary>
     /// <param name="iban">The IBAN as returned by <see cref="NormalizeIban"/>.</param>

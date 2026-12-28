@@ -14,10 +14,20 @@ public static class AccountEndpoints
 {
     private const decimal MaxBalance = 999_999_999_999.99m;
 
+    /// <summary>What the user enters to create an account.</summary>
+    /// <param name="Name">The name as typed.</param>
+    /// <param name="Iban">The IBAN as typed. Null or blank means none.</param>
+    /// <param name="Balance">The first reported balance in euros.</param>
+    /// <param name="BalanceDate">The day at whose end the account had the balance.</param>
     private record NewAccount(string? Name, string? Iban, decimal? Balance, DateOnly? BalanceDate);
 
+    /// <summary>What the user enters to rename an account.</summary>
+    /// <param name="Name">The new name as typed.</param>
     private record AccountName(string? Name);
 
+    /// <summary>What the user enters to report a balance.</summary>
+    /// <param name="Balance">The balance in euros.</param>
+    /// <param name="BalanceDate">The day at whose end the account had the balance.</param>
     private record NewBalance(decimal? Balance, DateOnly? BalanceDate);
 
     /// <summary>What the user enters to add an IBAN.</summary>
@@ -80,7 +90,8 @@ public static class AccountEndpoints
                     .Max(side => (DateOnly?)side.BookingDate),
             })
             .ToListAsync(cancellationToken);
-        var gaps = await BalanceGap.FindAsync(db.Accounts.Where(account => account.UserId == userId), cancellationToken);
+        ILookup<int, BalanceGap> gaps = await BalanceGap.FindAsync(
+            db.Accounts.Where(account => account.UserId == userId), cancellationToken);
         var balances = accounts.Select(account =>
         {
             decimal balance = account.Newest.Amount + account.Later - account.Undone;
@@ -125,7 +136,10 @@ public static class AccountEndpoints
         {
             UserId = user.GetId(),
             Name = name,
-            ReportedBalances = { new ReportedBalance { Date = input.BalanceDate!.Value, Amount = input.Balance!.Value } },
+            ReportedBalances =
+            {
+                new ReportedBalance { Date = input.BalanceDate!.Value, Amount = input.Balance!.Value },
+            },
         };
         if (!string.IsNullOrWhiteSpace(input.Iban))
         {
@@ -160,7 +174,7 @@ public static class AccountEndpoints
     public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
     {
         db.Accounts.Add(account);
-        return await SaveIbanAsync(db, account, account.Ibans.SingleOrDefault(), cancellationToken);
+        return await SaveIbanConvertAndMergeAsync(db, account, account.Ibans.SingleOrDefault(), cancellationToken);
     }
 
     /// <summary>
@@ -197,7 +211,7 @@ public static class AccountEndpoints
         }
 
         account.Ibans.Add(iban);
-        if (await SaveIbanAsync(db, account, iban, cancellationToken) is { } conflict)
+        if (await SaveIbanConvertAndMergeAsync(db, account, iban, cancellationToken) is { } conflict)
         {
             return conflict;
         }
@@ -216,7 +230,7 @@ public static class AccountEndpoints
     /// <param name="iban">The new IBAN, or null if the account is created without one.</param>
     /// <param name="cancellationToken">Cancels the queries.</param>
     /// <returns>Null, or a problem if any account of the user already has the IBAN.</returns>
-    private static async Task<IResult?> SaveIbanAsync(
+    private static async Task<IResult?> SaveIbanConvertAndMergeAsync(
         AppDbContext db, Account account, AccountIban? iban, CancellationToken cancellationToken)
     {
         try
@@ -298,7 +312,9 @@ public static class AccountEndpoints
     /// <param name="account">The account that the transactions name.</param>
     /// <param name="transactions">The only sides of the transactions, with their movements loaded.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
-    /// <returns>Those of <paramref name="transactions"/> that were merged and whose movements will be deleted.</returns>
+    /// <returns>
+    /// Those of <paramref name="transactions"/> that were merged and whose movements will be deleted.
+    /// </returns>
     private static async Task<HashSet<MovementSide>> MergeDuplicatesAsync(
         AppDbContext db, Account account, List<MovementSide> transactions, CancellationToken cancellationToken)
     {
@@ -318,17 +334,11 @@ public static class AccountEndpoints
                 side => (side.AccountId, side.Amount),
                 side => (side.AccountId, side.Amount),
                 (transaction, unknown) => (Transaction: transaction, Unknown: unknown))
-            .Where(pair => DaysApart(pair.Transaction, pair.Unknown) <= StatementMatcher.MaxTransferDays)
-            .OrderBy(pair => DaysApart(pair.Transaction, pair.Unknown));
+            .Where(pair => DaysApart(pair) <= StatementMatcher.MaxTransferDays)
+            .OrderBy(DaysApart);
         var merged = new HashSet<MovementSide>();
-        var completed = new HashSet<MovementSide>();
-        foreach ((MovementSide transaction, MovementSide unknown) in pairs)
+        foreach ((MovementSide transaction, MovementSide unknown) in StatementMatcher.UseOnce(pairs))
         {
-            if (merged.Contains(transaction) || !completed.Add(unknown))
-            {
-                continue;
-            }
-
             merged.Add(transaction);
             PropertyValues values = db.Entry(transaction).CurrentValues.Clone();
             values[nameof(MovementSide.MovementId)] = unknown.MovementId;
@@ -337,36 +347,49 @@ public static class AccountEndpoints
         }
 
         return merged;
+
+        /// <summary>Compares the booking dates of a pair.</summary>
+        /// <param name="pair">The two sides.</param>
+        /// <returns>The number of days between them, never negative.</returns>
+        static int DaysApart((MovementSide Transaction, MovementSide Unknown) pair) =>
+            StatementMatcher.DaysApart(pair.Transaction.BookingDate, pair.Unknown.BookingDate);
     }
 
-    /// <summary>Compares the booking dates of two sides.</summary>
-    /// <param name="first">One side.</param>
-    /// <param name="second">The other side.</param>
-    /// <returns>The number of days between them, never negative.</returns>
-    private static int DaysApart(MovementSide first, MovementSide second) =>
-        Math.Abs(first.BookingDate.DayNumber - second.BookingDate.DayNumber);
-
+    /// <summary>Renames an account.</summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="input">The new name.</param>
+    /// <param name="user">The logged-in user, who can change only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the query, so that nothing is changed.</param>
+    /// <returns>204, 400 for an invalid name, or 404 if the user has no such account.</returns>
     private static async Task<IResult> RenameAsync(
         int id, AccountName input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
-        var name = input.Name?.Trim() ?? "";
+        string name = input.Name?.Trim() ?? "";
         if (Names.Check(name) is { } problem)
         {
             return problem;
         }
 
-        var userId = user.GetId();
-        var renamed = await db.Accounts
+        int userId = user.GetId();
+        int renamed = await db.Accounts
             .Where(account => account.Id == id && account.UserId == userId)
-            .ExecuteUpdateAsync(account => account.SetProperty(a => a.Name, name), cancellationToken);
+            .ExecuteUpdateAsync(setters => setters.SetProperty(account => account.Name, name), cancellationToken);
         return renamed == 0 ? AccountNotFound() : Results.NoContent();
     }
 
-    /// <summary>Returns how many transactions <see cref="DeleteAsync"/> would delete and how many transfers it would convert.</summary>
+    /// <summary>
+    /// Returns how many transactions <see cref="DeleteAsync"/> would delete and how many transfers it would convert.
+    /// </summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="user">The logged-in user, who sees only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>Both numbers, or 404 if the user has no such account.</returns>
     private static async Task<IResult> PreviewDeletionAsync(
         int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
-        var userId = user.GetId();
+        int userId = user.GetId();
         var counts = await db.Accounts
             .Where(account => account.Id == id && account.UserId == userId)
             .Select(account => new
@@ -379,8 +402,8 @@ public static class AccountEndpoints
     }
 
     /// <summary>
-    /// Deletes an account with its transactions. A transfer loses only this account's side, which makes it a transaction
-    /// of the other account. The account's IBANs can then be used again.
+    /// Deletes an account with its transactions. A transfer loses only this account's side, which makes it a
+    /// transaction of the other account. The account's IBANs can then be used again.
     /// </summary>
     /// <param name="id">The number of the account.</param>
     /// <param name="user">The logged-in user, who can delete only their own accounts.</param>
@@ -404,6 +427,15 @@ public static class AccountEndpoints
         return deleted == 0 ? AccountNotFound() : Results.NoContent();
     }
 
+    /// <summary>
+    /// Adds a balance that the user read at the bank. A second one for the same date corrects the first.
+    /// </summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="input">The balance and its date.</param>
+    /// <param name="user">The logged-in user, who can change only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is saved.</param>
+    /// <returns>204, 400 for an invalid balance or date, or 404 if the user has no such account.</returns>
     private static async Task<IResult> ReportBalanceAsync(
         int id, NewBalance input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
@@ -412,8 +444,8 @@ public static class AccountEndpoints
             return problem;
         }
 
-        var userId = user.GetId();
-        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        int userId = user.GetId();
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
         if (!await SaveBalanceAsync(db, userId, id, input.BalanceDate!.Value, input.Balance!.Value, cancellationToken))
         {
             return AccountNotFound();
@@ -424,14 +456,21 @@ public static class AccountEndpoints
     }
 
     /// <summary>
-    /// Adds a reported balance. A second one for the same date corrects the first. Returns false if the user has no
-    /// such account. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>, because the account could otherwise
-    /// be deleted at the same moment.
+    /// Adds a reported balance. A second one for the same date corrects the first. Call it within
+    /// <see cref="AppDbContext.BeginExclusiveAsync"/>, because the account could otherwise be deleted at the same
+    /// moment.
     /// </summary>
+    /// <param name="db">The database.</param>
+    /// <param name="userId">The user who must own the account.</param>
+    /// <param name="accountId">The number of the account.</param>
+    /// <param name="date">The day at whose end the account had the balance.</param>
+    /// <param name="amount">The balance in euros.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>Whether the balance was saved. False if the user has no such account.</returns>
     public static async Task<bool> SaveBalanceAsync(
         AppDbContext db, int userId, int accountId, DateOnly date, decimal amount, CancellationToken cancellationToken)
     {
-        var saved = await db.Database.ExecuteSqlAsync(
+        int saved = await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO "ReportedBalances" ("AccountId", "Date", "Amount")
             SELECT "Id", {date}, {amount} FROM "Accounts" WHERE "Id" = {accountId} AND "UserId" = {userId}
@@ -449,16 +488,22 @@ public static class AccountEndpoints
     /// <returns>A problem with the status 404.</returns>
     private static IResult AccountNotFound() => Results.Problem("Dieses Konto gibt es nicht.", statusCode: 404);
 
+    /// <summary>Checks a balance that the user entered.</summary>
+    /// <param name="balance">The balance in euros.</param>
+    /// <param name="date">Its date, which must not be in the future.</param>
+    /// <returns>Null if both are valid, otherwise a problem with the status 400.</returns>
     private static IResult? CheckBalance(decimal? balance, DateOnly? date)
     {
         if (balance is not { } amount || Math.Abs(amount) > MaxBalance || amount != Math.Round(amount, 2))
         {
-            return Results.Problem("Der Kontostand muss ein Betrag mit höchstens zwei Nachkommastellen sein.", statusCode: 400);
+            return Results.Problem(
+                "Der Kontostand muss ein Betrag mit höchstens zwei Nachkommastellen sein.", statusCode: 400);
         }
 
         if (date is not { } day || ReportedBalance.IsInFuture(day))
         {
-            return Results.Problem("Der Kontostand braucht ein Datum, das nicht in der Zukunft liegt.", statusCode: 400);
+            return Results.Problem(
+                "Der Kontostand braucht ein Datum, das nicht in der Zukunft liegt.", statusCode: 400);
         }
 
         return null;

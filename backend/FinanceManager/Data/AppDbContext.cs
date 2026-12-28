@@ -44,7 +44,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<User>().HasIndex(user => user.Name).IsUnique();
 
         modelBuilder.Entity<AiSettings>().HasKey(settings => settings.UserId);
-        modelBuilder.Entity<AiSettings>().HasOne<User>().WithOne().HasForeignKey<AiSettings>(settings => settings.UserId);
+        modelBuilder.Entity<AiSettings>().HasOne<User>().WithOne()
+            .HasForeignKey<AiSettings>(settings => settings.UserId);
 
         modelBuilder.Entity<Category>().HasOne<User>().WithMany().HasForeignKey(category => category.UserId);
 

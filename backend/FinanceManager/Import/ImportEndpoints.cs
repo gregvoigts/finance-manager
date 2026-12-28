@@ -15,6 +15,8 @@ public static class ImportEndpoints
     // The import page checks the same limit.
     private const int MaxMegabytes = 5;
 
+    /// <summary>Maps the endpoint of this class.</summary>
+    /// <param name="api">The group of all endpoints that need a login.</param>
     public static void MapImport(this IEndpointRouteBuilder api)
     {
         // The SameSite=Strict session cookie already keeps other sites from posting this form.
@@ -122,6 +124,8 @@ public static class ImportEndpoints
         // Nor can it contain a movement that was announced only after its balance date.
         matcher.MatchPending(isOld ? statement.BalanceDate : DateOnly.MaxValue);
 
+        /// <summary>Finds the pending sides that the statement should contain but does not.</summary>
+        /// <returns>Those of the sides not matched so far. Empty for an old statement, which cannot tell.</returns>
         List<MovementSide> FindMissing() => isOld ? [] : matcher.Sides.FindAll(side =>
             side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
         var dropped = new List<MovementSide>();
@@ -224,10 +228,15 @@ public static class ImportEndpoints
         return (rows.Count - transfers, transfers);
     }
 
-    /// <summary>Copies the row's values to the properties of the same name.</summary>
+    /// <summary>Copies the row's values to the properties of the same name. Does not save them yet.</summary>
+    /// <param name="db">The database.</param>
+    /// <param name="row">The row to copy.</param>
+    /// <param name="side">The side of the statement's account that the row shows.</param>
     private static void Copy(AppDbContext db, StatementRow row, MovementSide side) =>
         db.Entry(side).CurrentValues.SetValues(row);
 
-    /// <summary>Null for a transaction.</summary>
+    /// <summary>Finds the side of the other account of a transfer.</summary>
+    /// <param name="side">One side, with all sides of its movement loaded.</param>
+    /// <returns>The other side, or null for a transaction.</returns>
     private static MovementSide? OtherSide(MovementSide side) => side.Movement.Sides.Find(other => other != side);
 }
