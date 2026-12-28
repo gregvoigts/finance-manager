@@ -6,6 +6,7 @@ using static FinanceManager.Tests.TestStatement;
 namespace FinanceManager.Tests;
 
 /// <summary>Transfers between the accounts "Giro" and "Sparen".</summary>
+/// <param name="app">The app under test.</param>
 public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Pending = "Vorgemerkt";
@@ -27,9 +28,24 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
     private record Overview(Account[] Accounts, decimal Total, decimal ProjectedTotal);
 
+    /// <summary>An entry of the list as the API returns it.</summary>
+    /// <param name="Id">The number of the transaction or transfer.</param>
+    /// <param name="AccountName">The account from which the entry is seen.</param>
+    /// <param name="TransferAccountName">The other account of a transfer, null for a transaction.</param>
+    /// <param name="SenderName">The account a transfer's money leaves, null for a transaction.</param>
+    /// <param name="RecipientName">The account a transfer's money reaches, null for a transaction.</param>
+    /// <param name="BookingDate">The booking date on the account.</param>
+    /// <param name="ValueDate">The value date on the account.</param>
+    /// <param name="Counterparty">The counterparty as the statement names it.</param>
+    /// <param name="Purpose">The purpose as the statement names it.</param>
+    /// <param name="Amount">The amount in euros, negative when money leaves the account.</param>
+    /// <param name="AmountHasSign">Whether the amount is shown with its sign.</param>
+    /// <param name="Pending">Whether at least one side is pending.</param>
+    /// <param name="HalfKnown">Whether the entry is a half-known transfer.</param>
     private record Entry(
-        int Id, string AccountName, string? TransferAccountName, DateOnly BookingDate, DateOnly ValueDate,
-        string Counterparty, string Purpose, decimal Amount, bool Pending, bool HalfKnown);
+        int Id, string AccountName, string? TransferAccountName, string? SenderName, string? RecipientName,
+        DateOnly BookingDate, DateOnly ValueDate, string Counterparty, string Purpose, decimal Amount,
+        bool AmountHasSign, bool Pending, bool HalfKnown);
 
     private record EntryList(Entry[] Transactions, int Total);
 
@@ -334,6 +350,84 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         async Task<(DateOnly, decimal)> FindAsync(string query) => Describe(await ListAsync(client, query));
 
         static (DateOnly, decimal) Describe(Entry[] entries) => (entries.Single().BookingDate, entries.Single().Amount);
+    }
+
+    /// <summary>
+    /// Checks the names and the sign without an account filter, with either account, with both, and with one of them
+    /// beside an account that has no part in the transfer.
+    /// </summary>
+    /// <returns>A task that completes when the test has finished.</returns>
+    [Fact]
+    public async Task Transfer_names_the_sender_first_and_has_a_sign_only_if_one_of_its_accounts_is_selected()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await CreateAccountAsync(client, "Drittes", null);
+        await ImportAsync(client, Giro(ToSavings("10.12.26")));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26")));
+        int giro = await GetIdAsync(client, "Giro");
+        int savings = await GetIdAsync(client, "Sparen");
+        int third = await GetIdAsync(client, "Drittes");
+
+        await AssertShownAsync("", -100, false);
+        // Only the recipient's side is in the period.
+        await AssertShownAsync("?from=2026-12-11", 100, false);
+        await AssertShownAsync($"?accountId={giro}", -100, true);
+        await AssertShownAsync($"?accountId={savings}", 100, true);
+        await AssertShownAsync($"?accountId={giro}&accountId={savings}", -100, false);
+        await AssertShownAsync($"?accountId={savings}&accountId={third}", 100, true);
+
+        /// <summary>Checks that a filter finds only the transfer, and how its amount is shown.</summary>
+        /// <param name="query">The filter as a query string.</param>
+        /// <param name="amount">The expected amount in euros, as seen from the listed side.</param>
+        /// <param name="hasSign">Whether the amount is to be shown with its sign.</param>
+        /// <returns>A task that ends with the check.</returns>
+        async Task AssertShownAsync(string query, decimal amount, bool hasSign)
+        {
+            Entry entry = Assert.Single(await ListAsync(client, query));
+            Assert.Equal(
+                ("Giro", "Sparen", amount, hasSign),
+                (entry.SenderName, entry.RecipientName, entry.Amount, entry.AmountHasSign));
+        }
+    }
+
+    /// <summary>
+    /// Checks that a transfer is found by what its row is called, and as before by the names, purposes and IBANs of
+    /// both sides, while a transaction is not found by a transfer's name.
+    /// </summary>
+    /// <param name="search">The text to search for.</param>
+    /// <returns>A task that completes when the test has finished.</returns>
+    [Theory]
+    [InlineData("Umbuchung")]
+    [InlineData(" umbuch")]
+    [InlineData("giro")]
+    [InlineData("sparen")]
+    [InlineData("rate")]
+    [InlineData("eingang")]
+    [InlineData(Iban)]
+    [InlineData(Savings)]
+    public async Task Search_finds_a_transfer_by_its_name_and_by_both_sides(string search)
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Rate"), Out("10.12.26", "Kino", "-9")));
+        await ImportAsync(client, Sparen(FromGiro("12.12.26", "Eingang")));
+
+        Entry entry = Assert.Single(await ListAsync(client, $"?search={Uri.EscapeDataString(search)}"));
+
+        Assert.Equal("Giro", entry.SenderName);
+    }
+
+    /// <summary>Checks that the fields for transfers do not change how a transaction is shown.</summary>
+    /// <returns>A task that completes when the test has finished.</returns>
+    [Fact]
+    public async Task Transaction_has_a_sign_but_neither_sender_nor_recipient()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9")));
+
+        Entry entry = Assert.Single(await ListAsync(client));
+
+        Assert.Equal(
+            (null, null, -9, true), (entry.SenderName, entry.RecipientName, entry.Amount, entry.AmountHasSign));
     }
 
     [Fact]
@@ -665,6 +759,39 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
 
         Assert.Equal(entries, await ListAsync(client));
+    }
+
+    /// <summary>
+    /// Checks that the list accepts several accounts, leaves out the others and lists a transfer between two selected
+    /// accounts once, seen from the sender.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task List_is_filtered_by_several_accounts_and_shows_a_transfer_between_them_once()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Sparrate"), Out("11.12.26", "Kino", "-9", "Film")));
+        await ImportAsync(client, Sparen(FromGiro("10.12.26", "Eingang"), In("12.12.26", "Bank", "3", "Zinsen")));
+        await ImportAsync(
+            client,
+            CreateFor("DE44500105175407324931", "20.12.2026", "0", In("13.12.26", "Bank", "5", "Bonus")),
+            "Depot");
+        int giro = await GetIdAsync(client, "Giro");
+        int savings = await GetIdAsync(client, "Sparen");
+        int depot = await GetIdAsync(client, "Depot");
+
+        Assert.Equal(["Zinsen", "Film", "Sparrate"], await PurposesAsync(giro, savings));
+        Assert.Equal(["Bonus", "Zinsen", "Eingang"], await PurposesAsync(savings, depot));
+        Assert.Equal(["Bonus", "Zinsen", "Film", "Sparrate"], await PurposesAsync());
+
+        /// <summary>Lists the purposes of the entries of some accounts.</summary>
+        /// <param name="accountIds">The accounts. None stands for all.</param>
+        /// <returns>The purposes in the order of the list.</returns>
+        async Task<string[]> PurposesAsync(params int[] accountIds)
+        {
+            string query = "?" + string.Join('&', accountIds.Select(id => $"accountId={id}"));
+            return [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
+        }
     }
 
     [Fact]

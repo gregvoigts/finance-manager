@@ -72,7 +72,7 @@ export function Layout({ userName }: { userName: string }) {
   }
 
   return (
-    <Flex wrap="wrap" mih="100vh">
+    <Flex className="layout" wrap="wrap" mih="100vh">
       <Box flex="1 1 248px" bg="var(--page)">
         <Stack gap={28} p="32px 20px" pos="sticky" top={0}>
           <Group gap={12} px={14} fz={18} fw={700} lts="-0.01em">

@@ -1,61 +1,149 @@
-import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
 import { AiCategorization } from './AiCategorization'
 import { api, useApi } from './api'
-import { categoryOptions, useCategories } from './categories'
-import type { Transaction, TransactionList } from './transactions'
+import {
+  categoryFilterOptions,
+  categoryOptions,
+  useCategories,
+  withoutSubcategories,
+  type CategoryOption,
+} from './categories'
+import { DetailPanel } from './DetailPanel'
+import type { AssignCategory, Transaction, TransactionList } from './transactions'
 
 const pageSize = 200
 /** The value in the category menus that is not a category's id. */
 const uncategorized = 'uncategorized'
 
-const emptyFilter = {
-  search: '',
-  accountId: '',
-  from: '',
-  to: '',
-  pending: '',
-  categoryId: '',
-  uncategorized: '',
-  ai: '',
-  uncertain: '',
-}
+/** The filters, named alike in the address and in the backend's API. Only `accountId` can occur several times. */
+const filterNames = [
+  'search',
+  'accountId',
+  'from',
+  'to',
+  'pending',
+  'categoryId',
+  'withoutSubcategories',
+  'uncategorized',
+  'ai',
+  'uncertain',
+  'type',
+] as const
+
+/** The choices of the filter "Typ". Income and expenses are the same as in the monthly report. */
+const typeOptions = [
+  { value: 'income', label: 'Einnahmen' },
+  { value: 'expense', label: 'Ausgaben' },
+  { value: 'transfer', label: 'Umbuchungen' },
+]
+
+type FilterName = (typeof filterNames)[number]
+
+/** The parameters of the order, named alike in the address and in the backend's API. */
+const sortNames = ['sort', 'ascending'] as const
+
+/** The columns that the backend can sort by. */
+type SortColumn = 'date' | 'counterparty' | 'account' | 'category' | 'amount'
 
 /**
- * Lists transactions and transfers. The user can filter them, assign categories and merge two entries into a transfer.
- * The address can preset the filters `uncertain` and `uncategorized`.
+ * Lists transactions and transfers. The user can filter and sort them, assign categories and merge two entries into a
+ * transfer. A click on an entry opens its details, from where the user can step through the list. The address holds the
+ * filters that are set, the order unless it is the default, newest first, and the open entry, so that a reload or a
+ * bookmark shows the same.
  *
  * @returns The page.
  */
 export function TransactionsPage() {
   const { overview, error: accountsError } = useOverview()
-  const [searchParams] = useSearchParams()
-  const [filter, setFilter] = useState({
-    ...emptyFilter,
-    uncertain: searchParams.get('uncertain') ?? '',
-    uncategorized: searchParams.get('uncategorized') ?? '',
-  })
+  const [searchParams, setSearchParams] = useSearchParams()
   const { categories, error: categoriesError } = useCategories()
   const options = useMemo(() => categoryOptions(categories ?? []), [categories])
+  const filterOptions = useMemo(() => categoryFilterOptions(categories ?? []), [categories])
+  const accountOptions = overview?.accounts.map((account) => ({ value: String(account.id), label: account.name })) ?? []
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((current) => current + 1), [])
   const [limit, setLimit] = useState(pageSize)
   const [list, setList] = useState<TransactionList>()
+  // The filters and order that the list was loaded with.
+  const [listQuery, setListQuery] = useState<string>()
+  // The entry that disappeared from the list while it was open, the index of the one that took its place, and whether
+  // it certainly does not match the filters. Otherwise it may have moved behind the loaded entries.
+  const [gone, setGone] = useState<{ id: number; index: number; unmatched: boolean } | null>(null)
+  // The user wants the next entry, which is not loaded yet.
+  const [awaitingNext, setAwaitingNext] = useState(false)
   const [error, setError] = useState<string>()
   // Kept when the filter changes, because the two entries of a transfer may not match the same search.
   const [selected, setSelected] = useState<Transaction[]>([])
   const [actionError, setActionError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  // Null if nothing is open, also if the address holds no number.
+  const openId = Number(searchParams.get('open')) || null
+  const panel = useRef<HTMLElement>(null)
   const { data: uncertainOnes } = useApi<TransactionList>('/transactions?uncertain=true&limit=0', version)
   const { data: pendingOnes } = useApi<TransactionList>('/transactions?pending=true&limit=0', version)
   const { data: aiOnes } = useApi<TransactionList>('/transactions?ai=true&limit=0', version)
 
-  const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value))
+  const query = new URLSearchParams(
+    [...searchParams].filter(([name, value]) => value && filterNames.some((filterName) => filterName === name)),
+  )
+  const filtered = query.size > 0
+  for (const name of sortNames) {
+    const value = searchParams.get(name)
+    if (value) {
+      query.set(name, value)
+    }
+  }
   query.set('limit', String(limit))
   const [debouncedQuery] = useDebouncedValue(query.toString(), 250)
+
+  const openIndex = list?.transactions.findIndex((entry) => entry.id === openId) ?? -1
+  const goneIndex = gone?.id === openId ? gone.index : -1
+  const previousIndex = (openIndex >= 0 ? openIndex : goneIndex) - 1
+  const nextIndex = openIndex >= 0 ? openIndex + 1 : goneIndex
+
+  /**
+   * Shows a new answer of the backend. If the open entry is no longer in it, remembers which entry took its place. Then
+   * opens the next entry if the user is waiting for it.
+   *
+   * @param result - The answer.
+   * @param resultQuery - The filters and order of the answer, without the limit.
+   */
+  const showList = useEffectEvent((result: TransactionList, resultQuery: string) => {
+    const entries = result.transactions
+    const complete = entries.length >= result.total
+    const index = entries.findIndex((entry) => entry.id === openId)
+    let newGone: typeof gone = null
+    // With other filters or another order, a missing entry may also be among those that are not loaded.
+    if (openId !== null && index < 0 && list && nextIndex >= 0 && (complete || resultQuery === listQuery)) {
+      const ids = new Set(entries.map((entry) => entry.id))
+      const before = list.transactions.slice(0, previousIndex + 1).findLast((entry) => ids.has(entry.id))
+      // Unless there are fewer matches than before, the same is true after a new category in a list sorted by category.
+      const lost = result.total < list.total
+      const stillUnmatched = goneIndex >= 0 && gone?.unmatched === true && result.total === list.total
+      newGone = {
+        id: openId,
+        index: before ? entries.findIndex((entry) => entry.id === before.id) + 1 : 0,
+        unmatched: complete || lost || stillUnmatched,
+      }
+    }
+    setGone(newGone)
+    setList(result)
+    setListQuery(resultQuery)
+    setError(undefined)
+
+    if (awaitingNext) {
+      const next = index >= 0 ? entries[index + 1] : newGone && entries[newGone.index]
+      if (next) {
+        setOpen(next.id)
+      } else if (complete) {
+        setAwaitingNext(false)
+      }
+    }
+  })
 
   // Fetches from the backend. Not with useApi, because assigning a category changes the list before it is reloaded.
   useEffect(() => {
@@ -64,13 +152,13 @@ export function TransactionsPage() {
     api<TransactionList>(`/transactions?${debouncedQuery}`)
       .then((result) => {
         if (!outdated) {
-          setList(result)
-          setError(undefined)
+          showList(result, debouncedQuery.replace(/&?limit=\d+$/, ''))
         }
       })
       .catch((e: Error) => {
         if (!outdated) {
           setError(e.message)
+          setAwaitingNext(false)
         }
       })
     return () => {
@@ -79,13 +167,113 @@ export function TransactionsPage() {
   }, [debouncedQuery, version])
 
   /**
-   * Changes some of the filters and shows the first entries again.
+   * Reads a filter that has at most one value.
    *
-   * @param change - The new values of the filters to change.
+   * @param name - The filter.
+   * @returns Its value, empty if it is not set.
    */
-  function changeFilter(change: Partial<typeof filter>) {
-    setFilter((current) => ({ ...current, ...change }))
+  const filterValue = (name: FilterName) => searchParams.get(name) ?? ''
+
+  /**
+   * Changes some of the filters or the order and shows the first entries again. Replaces the history entry, so that one
+   * Back leaves the page.
+   *
+   * @param change - The new values of the parameters to change. Empty ones are removed from the address.
+   */
+  function changeFilter(change: Partial<Record<FilterName | (typeof sortNames)[number], string | string[]>>) {
+    const next = new URLSearchParams(searchParams)
+    for (const [name, values] of Object.entries(change)) {
+      next.delete(name)
+      for (const value of [values].flat()) {
+        if (value) {
+          next.append(name, value)
+        }
+      }
+    }
+    setSearchParams(next, { replace: true })
     setLimit(pageSize)
+    setAwaitingNext(false)
+  }
+
+  /**
+   * Sorts by a column, or reverses the order if the list is already sorted by it. A new column starts with the smallest
+   * value, so with the largest expense, but dates start with the newest.
+   *
+   * @param column - The column whose heading was clicked.
+   */
+  function sortBy(column: SortColumn) {
+    const upwards = column === sortedColumn ? !ascending : column !== 'date'
+    changeFilter({ sort: column === 'date' ? '' : column, ascending: upwards ? 'true' : '' })
+  }
+
+  /**
+   * Opens the details of an entry or closes them. Replaces the history entry like {@link changeFilter}.
+   *
+   * @param id - The entry's number, or null to close the details.
+   */
+  function setOpen(id: number | null) {
+    const next = new URLSearchParams(searchParams)
+    if (id === null) {
+      next.delete('open')
+    } else {
+      next.set('open', String(id))
+    }
+    setSearchParams(next, { replace: true })
+    setAwaitingNext(false)
+  }
+
+  /**
+   * Opens an entry from the list and moves the focus into the panel. A panel that is not there yet takes it by itself.
+   *
+   * @param id - The entry's number.
+   */
+  function openEntry(id: number) {
+    setOpen(id)
+    panel.current?.focus()
+  }
+
+  /** Opens the entry after the open one. If it is not loaded yet, loads more, and {@link showList} opens it. */
+  function openNext() {
+    const next = list?.transactions[nextIndex]
+    if (next) {
+      setOpen(next.id)
+    } else if (!awaitingNext) {
+      setAwaitingNext(true)
+      setLimit(limit + pageSize)
+    }
+  }
+
+  /** Closes the panel and moves the focus back to the entry, if the list still shows it. */
+  function closeEntry() {
+    setOpen(null)
+    document.getElementById(`entry-${openId}`)?.focus()
+  }
+
+  /**
+   * Opens an entry if the user clicked its row, but not if the click was meant for a control in it.
+   *
+   * @param event - The click. React also reports those in menus of the row, which are elsewhere in the document.
+   * @param id - The entry's number.
+   */
+  function clickRow(event: MouseEvent<HTMLTableRowElement>, id: number) {
+    const target = event.target as Element
+    if (event.currentTarget.contains(target) && !target.closest('button, input')) {
+      openEntry(id)
+    }
+  }
+
+  /**
+   * Filters by the chosen entry of the category menu.
+   *
+   * @param value - A category's id, possibly with {@link withoutSubcategories}, {@link uncategorized}, or null for all.
+   */
+  function filterByCategory(value: string | null) {
+    const parentAlone = value?.endsWith(withoutSubcategories)
+    changeFilter({
+      categoryId: value === null || value === uncategorized ? '' : value.replace(withoutSubcategories, ''),
+      withoutSubcategories: parentAlone ? 'true' : '',
+      uncategorized: value === uncategorized ? 'true' : '',
+    })
   }
 
   /**
@@ -105,8 +293,8 @@ export function TransactionsPage() {
    * @param categoryId - The category, or null for none.
    * @returns Whether all of them were saved.
    */
-  const assign = useCallback(
-    async (ids: number[], categoryId: number | null) => {
+  const assign: AssignCategory = useCallback(
+    async (ids, categoryId) => {
       setActionError(undefined)
       try {
         // shortcut: one request per transaction, add a bulk endpoint when users assign hundreds at once.
@@ -163,13 +351,26 @@ export function TransactionsPage() {
     }
   }
 
+  const sortedColumn = searchParams.get('sort') || 'date'
+  const ascending = searchParams.get('ascending') === 'true'
+  /** What all sortable headings have in common. */
+  const order = { sortedColumn, ascending, onSort: sortBy }
+  const chosenCategory =
+    filterValue('categoryId') + (filterValue('withoutSubcategories') === 'true' ? withoutSubcategories : '')
+  const previous = list?.transactions[previousIndex]
+  let position: string | undefined
+  if (list && openIndex >= 0) {
+    position = `${openIndex + 1} von ${list.total}`
+  } else if (list && (goneIndex >= 0 ? gone?.unmatched : list.transactions.length >= list.total)) {
+    position = 'Nicht in der gefilterten Liste'
+  }
   const errorText = error ?? accountsError ?? categoriesError
   const selectedIds = new Set(selected.map((entry) => entry.id))
   const assignable = selected.filter((entry) => entry.transferAccountName === null)
   const shownSelected = list?.transactions.filter((entry) => selectedIds.has(entry.id)).length ?? 0
   const allSelected = shownSelected > 0 && shownSelected === list?.transactions.length
 
-  return (
+  const page = (
     <Stack gap={28}>
       <Group justify="space-between">
         <Title order={1}>Umsätze</Title>
@@ -182,48 +383,55 @@ export function TransactionsPage() {
             label="Suche"
             type="search"
             placeholder="Gegenüber, Zweck oder IBAN"
-            value={filter.search}
+            value={filterValue('search')}
             onChange={(event) => changeFilter({ search: event.currentTarget.value })}
           />
-          <Select
+          <MultiSelect
             flex="1 1 150px"
             label="Konto"
-            placeholder="Alle Konten"
-            data={overview?.accounts.map((account) => ({ value: String(account.id), label: account.name })) ?? []}
-            value={filter.accountId || null}
-            onChange={(accountId) => changeFilter({ accountId: accountId ?? '' })}
+            placeholder={searchParams.has('accountId') ? undefined : 'Alle Konten'}
+            data={accountOptions}
+            // Mantine would show the bare ids of accounts that are not loaded yet.
+            value={accountOptions.map(({ value }) => value).filter((id) => searchParams.getAll('accountId').includes(id))}
+            onChange={(accountId) => changeFilter({ accountId })}
             clearable
           />
           <Select
             flex="1 1 170px"
             label="Kategorie"
             placeholder="Alle Kategorien"
-            data={[{ value: uncategorized, label: 'Ohne Kategorie' }, ...options]}
-            value={filter.uncategorized ? uncategorized : filter.categoryId || null}
-            onChange={(value) =>
-              changeFilter(
-                value === uncategorized
-                  ? { categoryId: '', uncategorized: 'true' }
-                  : { categoryId: value ?? '', uncategorized: '' },
-              )
-            }
+            data={[{ value: uncategorized, label: 'Ohne Kategorie' }, ...filterOptions]}
+            value={filterValue('uncategorized') ? uncategorized : chosenCategory || null}
+            onChange={filterByCategory}
             searchable
             clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Von"
-            type="date"
-            value={filter.from}
-            onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+          <Select
+            flex="1 1 150px"
+            label="Typ"
+            placeholder="Alle Typen"
+            data={typeOptions}
+            value={filterValue('type') || null}
+            onChange={(type) => changeFilter({ type: type ?? '' })}
+            clearable
           />
-          <TextInput
-            flex="1 1 145px"
-            label="Bis"
-            type="date"
-            value={filter.to}
-            onChange={(event) => changeFilter({ to: event.currentTarget.value })}
-          />
+          {/* Wraps as a pair, so that neither date stands alone on a line. */}
+          <Flex flex="2 1 306px" gap={16}>
+            <TextInput
+              flex="1 1 145px"
+              label="Von"
+              type="date"
+              value={filterValue('from')}
+              onChange={(event) => changeFilter({ from: event.currentTarget.value })}
+            />
+            <TextInput
+              flex="1 1 145px"
+              label="Bis"
+              type="date"
+              value={filterValue('to')}
+              onChange={(event) => changeFilter({ to: event.currentTarget.value })}
+            />
+          </Flex>
         </Flex>
         <Group gap={10}>
           {(
@@ -236,8 +444,8 @@ export function TransactionsPage() {
             <Button
               key={name}
               variant="default"
-              aria-pressed={filter[name] !== ''}
-              onClick={() => changeFilter({ [name]: filter[name] ? '' : 'true' })}
+              aria-pressed={filterValue(name) !== ''}
+              onClick={() => changeFilter({ [name]: filterValue(name) ? '' : 'true' })}
             >
               {label}
               <Text span c="dimmed" ml={8}>
@@ -245,8 +453,8 @@ export function TransactionsPage() {
               </Text>
             </Button>
           ))}
-          {Object.values(filter).some(Boolean) && (
-            <Button variant="subtle" onClick={() => changeFilter(emptyFilter)}>
+          {filtered && (
+            <Button variant="subtle" onClick={() => changeFilter(Object.fromEntries(filterNames.map((name) => [name, ''])))}>
               Filter zurücksetzen
             </Button>
           )}
@@ -313,8 +521,8 @@ export function TransactionsPage() {
           {list.total === 0 ? (
             <Text py={32}>Kein Umsatz passt zu diesen Filtern. Ändere die Suche oder setze die Filter zurück.</Text>
           ) : (
-            <Table.ScrollContainer minWidth={900}>
-              <Table>
+            <Table.ScrollContainer minWidth={openId === null ? 900 : 0}>
+              <Table className={openId === null ? undefined : 'compact'}>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th w="4%">
@@ -326,18 +534,21 @@ export function TransactionsPage() {
                         onChange={(event) => select(event.currentTarget.checked ? list.transactions : [])}
                       />
                     </Table.Th>
-                    <Table.Th w="11%">Datum</Table.Th>
-                    <Table.Th w="27%">Gegenüber und Zweck</Table.Th>
-                    <Table.Th w="11%">Konto</Table.Th>
-                    <Table.Th w="35%">Kategorie</Table.Th>
-                    <Table.Th w="12%" className="amount">
-                      Betrag
-                    </Table.Th>
+                    <SortableHeading w="11%" column="date" label="Datum" {...order} />
+                    <SortableHeading w="27%" column="counterparty" label="Gegenüber und Zweck" {...order} />
+                    <SortableHeading w="11%" column="account" label="Konto" className="wide" {...order} />
+                    <SortableHeading w="33%" column="category" label="Kategorie" className="wide" {...order} />
+                    <SortableHeading w="12%" column="amount" label="Betrag" className="amount" {...order} />
+                    <Table.Th w="3%" />
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
                   {list.transactions.map((transaction) => (
-                    <Table.Tr key={transaction.id}>
+                    <Table.Tr
+                      key={transaction.id}
+                      className={transaction.id === openId ? 'openable open' : 'openable'}
+                      onClick={(event) => clickRow(event, transaction.id)}
+                    >
                       <Table.Td>
                         <Checkbox
                           aria-label={`Auswählen: ${describe(transaction)}`}
@@ -354,26 +565,54 @@ export function TransactionsPage() {
                       </Table.Td>
                       <Table.Td c="dimmed">{formatDate(transaction.bookingDate)}</Table.Td>
                       <Table.Th scope="row">
-                        <Text fw={600}>{transaction.transferAccountName ?? transaction.counterparty}</Text>
-                        <Text size="xs" c="dimmed">
-                          {transaction.purpose}
+                        <UnstyledButton
+                          id={`entry-${transaction.id}`}
+                          className="rowButton"
+                          aria-label={`${nameOf(transaction)}${transaction.transferAccountName === null ? '' : ` von ${accountsOf(transaction)}`}, ${amountOf(transaction)}, Details`}
+                          aria-expanded={transaction.id === openId}
+                          onClick={() => openEntry(transaction.id)}
+                        >
+                          {nameOf(transaction)}
+                        </UnstyledButton>
+                        <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                          {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
                         </Text>
                       </Table.Th>
-                      <Table.Td c="dimmed">{transaction.accountName}</Table.Td>
-                      <Table.Td>
+                      <Table.Td c="dimmed" className="wide">
+                        {accountsOf(transaction)}
+                      </Table.Td>
+                      <Table.Td className="wide">
                         {transaction.transferAccountName === null ? (
                           <Categorization transaction={transaction} options={options} onAssign={assign} />
+                        ) : transaction.halfKnown ? (
+                          <Badge>Unvollständige Umbuchung</Badge>
                         ) : (
-                          <Badge>{transaction.halfKnown ? 'Unvollständige Umbuchung' : 'Umbuchung'}</Badge>
+                          <Text c="dimmed">Keine Kategorie</Text>
                         )}
                       </Table.Td>
                       <Table.Td className="amount">
-                        <Text fw={transaction.amount > 0 ? 750 : 500}>{formatSignedMoney(transaction.amount)}</Text>
+                        <Text fw={transaction.amountHasSign && transaction.amount > 0 ? 750 : 500}>{amountOf(transaction)}</Text>
                         {transaction.pending && (
                           <Text size="xs" c="dimmed">
                             Vorgemerkt
                           </Text>
                         )}
+                      </Table.Td>
+                      <Table.Td pr={0}>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="var(--edge)"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          style={{ display: 'block', marginLeft: 'auto' }}
+                        >
+                          <path d="M6 3.5 10.5 8 6 12.5" />
+                        </svg>
                       </Table.Td>
                     </Table.Tr>
                   ))}
@@ -395,29 +634,125 @@ export function TransactionsPage() {
       )}
     </Stack>
   )
+
+  return (
+    <>
+      {page}
+      {openId !== null && (
+        <DetailPanel
+          ref={panel}
+          id={openId}
+          version={version}
+          options={options}
+          accountIds={searchParams.getAll('accountId')}
+          position={position}
+          onPrevious={previous && (() => setOpen(previous.id))}
+          onNext={list && nextIndex >= 0 && nextIndex < list.total ? openNext : undefined}
+          onAssign={assign}
+          onClose={closeEntry}
+        />
+      )}
+    </>
+  )
 }
+
+/** The content of a {@link SortableHeading}. */
+interface SortableHeadingProps {
+  column: SortColumn
+  label: string
+  /** The width of the column. */
+  w: string
+  className?: string
+  /** The column by which the list is sorted now. */
+  sortedColumn: string
+  /** Whether the smallest value comes first now. */
+  ascending: boolean
+  /** Sorts by a column, or reverses the order if it is the current one. */
+  onSort: (column: SortColumn) => void
+}
+
+/**
+ * The heading of a column that sorts the list when it is clicked.
+ *
+ * @param props - The column, the current order and how to change it.
+ * @returns The heading, with an arrow and the direction for screen readers if the list is sorted by this column.
+ */
+function SortableHeading({ column, label, w, className, sortedColumn, ascending, onSort }: SortableHeadingProps) {
+  const sorted = column === sortedColumn
+  return (
+    <Table.Th w={w} className={className} aria-sort={sorted ? (ascending ? 'ascending' : 'descending') : undefined}>
+      <UnstyledButton className="sortButton" onClick={() => onSort(column)}>
+        {label}
+        {sorted && <span aria-hidden="true">{ascending ? ' ↑' : ' ↓'}</span>}
+      </UnstyledButton>
+    </Table.Th>
+  )
+}
+
+/**
+ * Names an entry as its row does.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The counterparty, or "Umbuchung" for a transfer.
+ */
+const nameOf = (entry: Transaction) => (entry.transferAccountName === null ? entry.counterparty : 'Umbuchung')
+
+/**
+ * Names the accounts of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The account, or both accounts of a transfer with the sender first.
+ */
+const accountsOf = (entry: Transaction) =>
+  entry.transferAccountName === null ? entry.accountName : `${entry.senderName} an ${entry.recipientName}`
+
+/**
+ * Formats the amount of an entry.
+ *
+ * @param entry - The transaction or transfer.
+ * @returns The amount with its sign, or without one for a transfer that is not seen from one of its accounts.
+ */
+const amountOf = (entry: Transaction) =>
+  entry.amountHasSign ? formatSignedMoney(entry.amount) : formatMoney(Math.abs(entry.amount))
 
 /**
  * Describes an entry in one line.
  *
  * @param entry - The transaction or transfer.
- * @returns Its date, accounts, purpose and amount.
+ * @returns Its date, accounts, name, purpose and amount.
  */
 const describe = (entry: Transaction) =>
   [
     formatDate(entry.bookingDate),
-    `${entry.accountName} – ${entry.transferAccountName ?? entry.counterparty}`,
+    `${accountsOf(entry)} – ${nameOf(entry)}`,
     entry.purpose,
-    formatMoney(entry.amount),
+    amountOf(entry),
   ].join(' · ')
+
+/**
+ * Describes an entry below its name in the compact list, which has no columns for the account and category.
+ *
+ * @param entry - The transaction or transfer.
+ * @param options - The names of all categories.
+ * @returns The category's name, with the confidence if the AI is uncertain, or the accounts of a transfer.
+ */
+function describeCompactly(entry: Transaction, options: CategoryOption[]) {
+  if (entry.transferAccountName !== null) {
+    return accountsOf(entry)
+  }
+  if (entry.categoryId === null) {
+    return 'Ohne Kategorie'
+  }
+  const name = options.find((option) => option.value === String(entry.categoryId))?.label ?? ''
+  return entry.uncertain ? `${name}, ${entry.confidence} % sicher` : name
+}
 
 /** The content of a {@link Categorization}. */
 interface CategorizationProps {
   transaction: Transaction
-  /** The categories to choose from, as in a Mantine select. */
-  options: { value: string; label: string }[]
-  /** Saves a category for some transactions. Must not reject. */
-  onAssign: (ids: number[], categoryId: number | null) => Promise<boolean>
+  /** The categories to choose from. */
+  options: CategoryOption[]
+  onAssign: AssignCategory
 }
 
 /**

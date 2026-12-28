@@ -8,6 +8,7 @@ using static FinanceManager.Tests.TestStatement;
 namespace FinanceManager.Tests;
 
 /// <summary>Categories assigned in the background by the AI, which a local fake replaces.</summary>
+/// <param name="app">The app under test.</param>
 public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Savings = "DE75512108001245126199";
@@ -23,12 +24,17 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
     private record Status(bool Active, string? Error);
 
+    /// <summary>
+    /// Checks that the AI categorizes what an import adds, that the list and the details mark its choices, uncertain
+    /// ones by the current threshold, and that a choice of the user replaces them.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Import_lets_the_ai_categorize_and_the_list_marks_and_filters_its_choices()
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
-        var client = await CreateGiroAsync(endpoint);
-        var fun = await CreateCategoryAsync(client, "Freizeit");
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await CreateGiroAsync(endpoint);
+        int fun = await CreateCategoryAsync(client, "Freizeit");
         endpoint.Respond = context => Answer(fun, endpoint.Requests.Count == 1 ? 69 : 70)(context);
 
         await ImportAsync(client, Out("10.12.26", "Zoo", "-9", "Tiere"), Out("10.12.26", "Kino", "-9", "Film"));
@@ -38,11 +44,17 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         await WaitForEndAsync(client);
         await CategorizeAsync(client, "Bier", fun);
 
-        var entries = (await ListAsync(client)).ToDictionary(entry => entry.Purpose);
+        Dictionary<string, Entry> entries = (await ListAsync(client)).ToDictionary(entry => entry.Purpose);
         Assert.Equal((fun, "Ai", 69, true), Describe(entries["Tiere"]));
         Assert.Equal((fun, "Ai", 70, false), Describe(entries["Film"]));
         Assert.Equal((fun, "User", null, false), Describe(entries["Bier"]));
         Assert.Equal((null, null, null, false), Describe(entries["Pass"]));
+        foreach (Entry entry in entries.Values)
+        {
+            Entry? details = await client.GetFromJsonAsync<Entry>($"/api/transactions/{entry.Id}", _cancellationToken);
+            Assert.Equal(Describe(entry), Describe(details!));
+        }
+
         Assert.Equal(["Film", "Tiere"], await PurposesAsync(client, "?ai=true"));
         Assert.Equal(["Tiere"], await PurposesAsync(client, "?uncertain=true"));
 
@@ -51,7 +63,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Film", "Tiere"], await PurposesAsync(client, "?uncertain=true"));
 
         await CategorizeAsync(client, "Film", fun);
-        Assert.Equal((fun, "User", null, false), Describe((await ListAsync(client)).Single(entry => entry.Purpose == "Film")));
+        Entry film = (await ListAsync(client)).Single(entry => entry.Purpose == "Film");
+        Assert.Equal((fun, "User", null, false), Describe(film));
         Assert.Equal(["Tiere"], await PurposesAsync(client, "?ai=true"));
     }
 

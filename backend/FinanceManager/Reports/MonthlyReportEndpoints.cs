@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FinanceManager.Reports;
 
+/// <summary>The endpoint for the income and expenses of a year.</summary>
 public static class MonthlyReportEndpoints
 {
     /// <summary>One amount for each month from January to December.</summary>
@@ -13,11 +14,21 @@ public static class MonthlyReportEndpoints
         public decimal Total => Months.Sum();
     }
 
-    /// <summary>Without a name, the transactions assigned to the parent itself.</summary>
-    private record SubcategoryRow(string? Name, decimal[] Months) : Row(Months);
+    /// <summary>The amounts of a subcategory, or of the transactions assigned to the parent itself.</summary>
+    /// <param name="Id">The subcategory's id, or null for the parent itself.</param>
+    /// <param name="Name">The subcategory's name, or null for the parent itself.</param>
+    /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
+    private record SubcategoryRow(int? Id, string? Name, decimal[] Months) : Row(Months);
 
-    /// <summary>Includes the subcategories, whose rows add up to this one.</summary>
-    private record CategoryRow(string Name, decimal[] Months, SubcategoryRow[] Subcategories) : Row(Months);
+    /// <summary>The amounts of a top-level category, including its subcategories.</summary>
+    /// <param name="Id">The category's id.</param>
+    /// <param name="Name">The category's name.</param>
+    /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
+    /// <param name="Subcategories">
+    /// The subcategories with transactions, whose rows add up to this one. Empty if all are assigned to the
+    /// category itself.
+    /// </param>
+    private record CategoryRow(int Id, string Name, decimal[] Months, SubcategoryRow[] Subcategories) : Row(Months);
 
     public static void MapMonthlyReport(this IEndpointRouteBuilder api) => api.MapGet("/monthly-report", GetAsync);
 
@@ -27,56 +38,75 @@ public static class MonthlyReportEndpoints
     /// Uncategorized transactions have nothing in common, so each counts by its own sign. Net is therefore always the
     /// sum of all transactions. Category amounts are negative for expenses.
     /// </summary>
+    /// <param name="user">The logged-in user, whose transactions count.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="hiddenAccountId">The ids of the accounts to leave out. Empty counts all accounts.</param>
+    /// <param name="cancellationToken">Cancels the queries when the client disconnects.</param>
+    /// <param name="year">The calendar year, or null for the newest one with transactions.</param>
+    /// <returns>The report, without rows if the year has no transactions.</returns>
     private static async Task<object> GetAsync(
-        ClaimsPrincipal user, AppDbContext db, int[] hiddenAccountId, CancellationToken cancellationToken, int? year = null)
+        ClaimsPrincipal user,
+        AppDbContext db,
+        int[] hiddenAccountId,
+        CancellationToken cancellationToken,
+        int? year = null)
     {
-        var userId = user.GetId();
-        var transactions = db.MovementSides.Where(side => side.Account.UserId == userId && side.Movement.Sides.Count == 1);
+        int userId = user.GetId();
+        IQueryable<MovementSide> transactions = db.MovementSides
+            .Where(side => side.Account.UserId == userId && side.Movement.Sides.Count == 1);
         // Includes hidden accounts, so that hiding one does not change the year.
-        var years = await transactions
+        List<int> years = await transactions
             .Select(side => side.BookingDate.Year).Distinct().OrderDescending().ToListAsync(cancellationToken);
         year ??= years.Select(value => (int?)value).FirstOrDefault();
 
         var sums = await transactions
             .Where(side => side.BookingDate.Year == year && !hiddenAccountId.Contains(side.AccountId))
             .GroupBy(side => new { side.Movement.CategoryId, side.BookingDate.Month, Incoming = side.Amount > 0 })
-            .Select(group => new { group.Key.CategoryId, group.Key.Month, group.Key.Incoming, Amount = group.Sum(side => side.Amount) })
+            .Select(group => new
+            {
+                group.Key.CategoryId, group.Key.Month, group.Key.Incoming, Amount = group.Sum(side => side.Amount),
+            })
             .ToListAsync(cancellationToken);
         var categories = await db.Categories
             .Where(category => category.UserId == userId)
             .Select(category => new { category.Id, category.Name, category.ParentId })
             .ToListAsync(cancellationToken);
 
-        var amounts = sums.Where(sum => sum.CategoryId != null).ToLookup(sum => sum.CategoryId, sum => (sum.Month, sum.Amount));
-        var uncategorized = sums.Where(sum => sum.CategoryId == null).ToLookup(sum => sum.Incoming, sum => (sum.Month, sum.Amount));
+        ILookup<int?, (int Month, decimal Amount)> amounts = sums
+            .Where(sum => sum.CategoryId != null)
+            .ToLookup(sum => sum.CategoryId, sum => (sum.Month, sum.Amount));
+        ILookup<bool, (int Month, decimal Amount)> uncategorized = sums
+            .Where(sum => sum.CategoryId == null)
+            .ToLookup(sum => sum.Incoming, sum => (sum.Month, sum.Amount));
 
         var rows = new List<CategoryRow>();
         foreach (var category in categories.Where(category => category.ParentId == null))
         {
-            var subcategories = categories
+            List<SubcategoryRow> subcategories = categories
                 .Where(child => child.ParentId == category.Id && amounts.Contains(child.Id))
-                .Select(child => new SubcategoryRow(child.Name, ByMonth(amounts[child.Id])))
+                .Select(child => new SubcategoryRow(child.Id, child.Name, ByMonth(amounts[child.Id])))
                 .ToList();
-            var own = ByMonth(amounts[category.Id]);
-            var hasOwn = amounts.Contains(category.Id);
+            decimal[] own = ByMonth(amounts[category.Id]);
+            bool hasOwn = amounts.Contains(category.Id);
             if (!hasOwn && subcategories.Count == 0)
             {
                 continue;
             }
 
-            var months = Add([own, .. subcategories.Select(row => row.Months)]);
+            decimal[] months = Add([own, .. subcategories.Select(row => row.Months)]);
             if (hasOwn && subcategories.Count > 0)
             {
-                subcategories.Add(new SubcategoryRow(null, own));
+                subcategories.Add(new SubcategoryRow(null, null, own));
             }
 
-            rows.Add(new CategoryRow(category.Name, months, [.. subcategories]));
+            rows.Add(new CategoryRow(category.Id, category.Name, months, [.. subcategories]));
         }
 
-        var uncategorizedIncome = ByMonth(uncategorized[true]);
-        var uncategorizedExpenses = ByMonth(uncategorized[false]);
-        var income = Add([uncategorizedIncome, .. rows.Select(row => row.Months.Select(amount => Math.Max(amount, 0)))]);
-        var net = Add([uncategorizedIncome, uncategorizedExpenses, .. rows.Select(row => row.Months)]);
+        decimal[] uncategorizedIncome = ByMonth(uncategorized[true]);
+        decimal[] uncategorizedExpenses = ByMonth(uncategorized[false]);
+        decimal[] income = Add(
+            [uncategorizedIncome, .. rows.Select(row => row.Months.Select(amount => Math.Max(amount, 0)))]);
+        decimal[] net = Add([uncategorizedIncome, uncategorizedExpenses, .. rows.Select(row => row.Months)]);
 
         return new
         {

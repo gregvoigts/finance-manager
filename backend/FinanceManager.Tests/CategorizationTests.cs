@@ -6,6 +6,7 @@ using static FinanceManager.Tests.TestStatement;
 namespace FinanceManager.Tests;
 
 /// <summary>Assigning categories to transactions of the account "Giro" and filtering by them.</summary>
+/// <param name="app">The app under test.</param>
 public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Savings = "DE75512108001245126199";
@@ -112,13 +113,16 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>Checks the category filter for a parent with and without its subcategories, and for none.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task List_is_filtered_by_category_with_its_subcategories_and_by_uncategorized()
     {
-        var client = await CreateGiroAsync();
+        HttpClient client = await CreateGiroAsync();
         await CreateAccountAsync(client, "Sparen", Savings);
-        var (food, fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
-        var cinema = await CreateCategoryAsync(client, "Kino", fun);
+        int food = await CreateCategoryAsync(client, "Lebensmittel");
+        int fun = await CreateCategoryAsync(client, "Freizeit");
+        int cinema = await CreateCategoryAsync(client, "Kino", fun);
         await ImportAsync(client, Giro(
             Out("10.12.26", "A", "-1", "Brot"), Out("11.12.26", "B", "-2", "Zoo"), Out("12.12.26", "C", "-3", "Film"),
             Out("13.12.26", "D", "-4", "offen"), ToSavings("Rate")));
@@ -129,9 +133,14 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Film", "Zoo"], await PurposesAsync($"?categoryId={fun}"));
         Assert.Equal(["Film"], await PurposesAsync($"?categoryId={cinema}"));
         Assert.Equal(["Zoo"], await PurposesAsync($"?categoryId={fun}&search=zoo"));
+        Assert.Equal(["Zoo"], await PurposesAsync($"?categoryId={fun}&withoutSubcategories=true"));
         Assert.Equal(["offen"], await PurposesAsync("?uncategorized=true"));
 
-        async Task<string[]> PurposesAsync(string query) => [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
+        /// <summary>Lists the purposes of the entries that match a filter.</summary>
+        /// <param name="query">The filter as a query string.</param>
+        /// <returns>The purposes in the order of the list.</returns>
+        async Task<string[]> PurposesAsync(string query) =>
+            [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
     }
 
     [Fact]

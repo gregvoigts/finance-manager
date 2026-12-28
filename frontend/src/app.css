@@ -155,6 +155,17 @@ h2 {
   white-space: nowrap;
 }
 
+.sortButton {
+  min-height: 24px;
+  color: inherit;
+  font-size: inherit;
+}
+
+.sortButton:hover,
+[aria-sort] > .sortButton {
+  color: var(--mantine-color-text);
+}
+
 /* Keeps the names visible while the months scroll. */
 .nameColumn {
   position: sticky;
@@ -219,4 +230,119 @@ tr:hover > .nameColumn {
   height: 100%;
   opacity: 0;
   cursor: pointer;
+}
+
+.openable {
+  cursor: pointer;
+}
+
+.mantine-Table-tbody .open > * {
+  background: var(--accent-soft);
+}
+
+.rowButton {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.openable:hover .rowButton {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.compact .wide {
+  display: none;
+}
+
+/* The panel is in the page, but as high as the whole layout. The page makes room for it if there is enough. */
+.layout {
+  position: relative;
+  container-type: inline-size;
+}
+
+.detail {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  width: min(100%, 540px);
+  border-left: 1px solid var(--line);
+  background: var(--mantine-color-body);
+}
+
+.detail:focus-visible {
+  outline-offset: -3px;
+}
+
+@container (min-width: 1361px) {
+  main:has(> .detail) {
+    margin-right: 540px;
+  }
+}
+
+/* Scrolls on its own, so that its end can be reached beside a long list. */
+.detailContent {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+
+.detailContent > * {
+  flex-shrink: 0;
+}
+
+.detailBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+
+.detailBox.uncertain {
+  background: var(--mantine-color-orange-light);
+  color: var(--mantine-color-orange-light-color);
+}
+
+.facts {
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts > div:last-child {
+  border-bottom: none;
+}
+
+.facts dt {
+  color: var(--mantine-color-dimmed);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.facts.original > div {
+  padding: 7px 0;
+  font-size: var(--mantine-font-size-xs);
+}
+
+.detail .mantine-Tabs-tab {
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--mantine-color-dimmed);
+}
+
+.detail .mantine-Tabs-tab[data-active] {
+  color: var(--mantine-color-anchor);
 }
