@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: API, Removing an IBAN, User interface
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Each IBAN in the dialog has a button to remove it, with an accessible name that tells them apart
 - [x] Removing asks for confirmation and says that incomplete transfers with this IBAN become transactions without a category

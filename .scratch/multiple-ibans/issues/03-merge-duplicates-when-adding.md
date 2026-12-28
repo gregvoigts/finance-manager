@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), section: Adding an IBAN
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] A transaction converted by adding the IBAN and the matching half-known transfer from the other statement become one transfer
 - [x] They match only with the same two accounts, equal amounts, the same direction of transfer and booking dates at most 5 days apart; 6 days apart they stay separate

@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: API, Import, Adding an IBAN, User interfa
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] "IBANs verwalten" opens a dialog with the account's IBANs, a field to add one and the note about lost categories; it stays open after adding and shows the new state and any error
 - [x] An IBAN can be added to an account with several, one or none; spaces and case do not matter

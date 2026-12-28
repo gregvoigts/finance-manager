@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: Data, API, User interface
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] A migration moves every existing IBAN; checked once by hand with a database from before the change that has accounts with and without an IBAN
 - [x] The database keeps an IBAN unique per user, also for simultaneous requests; two users can register the same one
