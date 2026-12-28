@@ -1,11 +1,13 @@
 import { BarChart } from '@mantine/charts'
-import { Alert, Box, Checkbox, Group, Loader, Select, Stack, Table, Text, Title } from '@mantine/core'
+import { Alert, Anchor, Box, Checkbox, Group, Loader, Select, Stack, Table, Text, Title } from '@mantine/core'
 import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { formatMoney, useOverview } from './accounts'
 import { useApi } from './api'
 import { hasFigures, monthNames, type Report, type Row } from './report'
 
 const months = monthNames('short')
+const longMonths = monthNames('long')
 
 const wholeEuro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 
@@ -25,14 +27,16 @@ const bySize = (a: Row & { name: string | null }, b: Row & { name: string | null
   a.name === null ? 1 : b.name === null ? -1 : Math.abs(b.total) - Math.abs(a.total)
 
 /**
- * Shows the income and expenses of a year by month and category. The user chooses the year and the accounts.
+ * Shows the income and expenses of a year by month and category. The user chooses the year and the accounts. The address
+ * holds both unless they are the default, so that Back returns to the same report.
  *
  * @returns The page.
  */
 export function MonthlyReportPage() {
   const { overview, error: accountsError } = useOverview()
-  const [year, setYear] = useState<string | null>(null)
-  const [hidden, setHidden] = useState<string[]>([])
+  const [searchParams, setSearchParams] = useSearchParams()
+  const year = searchParams.get('year')
+  const hidden = searchParams.getAll('hiddenAccountId')
 
   const query = new URLSearchParams(hidden.map((id) => ['hiddenAccountId', id]))
   if (year) {
@@ -41,7 +45,23 @@ export function MonthlyReportPage() {
   const { data: report, error } = useApi<Report>(`/monthly-report?${query}`)
 
   const accountIds = overview?.accounts.map((account) => String(account.id)) ?? []
+  const visibleIds = accountIds.filter((id) => !hidden.includes(id))
   const errorText = error ?? accountsError
+  // The links need the visible accounts.
+  const ready = report && (overview || hidden.length === 0)
+
+  /**
+   * Changes the year or the hidden accounts. Replaces the history entry, so that one Back leaves the page.
+   *
+   * @param name - The parameter to change, named alike in the address and in the backend's API.
+   * @param values - Its new values, empty for the default.
+   */
+  function changeParameter(name: 'year' | 'hiddenAccountId', values: string[]) {
+    const next = new URLSearchParams(searchParams)
+    next.delete(name)
+    values.forEach((value) => next.append(name, value))
+    setSearchParams(next, { replace: true })
+  }
 
   return (
     <Stack gap={36}>
@@ -51,8 +71,8 @@ export function MonthlyReportPage() {
           <Group gap="12px 24px">
             <Checkbox.Group
               aria-label="Konten"
-              value={accountIds.filter((id) => !hidden.includes(id))}
-              onChange={(shown) => setHidden(accountIds.filter((id) => !shown.includes(id)))}
+              value={visibleIds}
+              onChange={(shown) => changeParameter('hiddenAccountId', accountIds.filter((id) => !shown.includes(id)))}
             >
               <Group gap="12px 24px">
                 {overview?.accounts.map((account) => (
@@ -65,25 +85,25 @@ export function MonthlyReportPage() {
               w={110}
               data={report.years.map(String)}
               value={year ?? String(report.year)}
-              onChange={setYear}
+              onChange={(value) => changeParameter('year', value && value !== String(report.years[0]) ? [value] : [])}
               allowDeselect={false}
             />
           </Group>
         )}
       </Group>
       {errorText && <Alert color="red">{errorText}</Alert>}
-      {!report && !error && <Loader aria-label="Wird geladen" />}
+      {!ready && !errorText && <Loader aria-label="Wird geladen" />}
       {report?.years.length === 0 && <Text>Es gibt noch keine Umsätze.</Text>}
-      {report &&
+      {ready &&
         report.years.length > 0 &&
         (report.categories.length > 0 || report.uncategorizedIncome || report.uncategorizedExpenses ? (
           <>
             <ReportChart report={report} />
-            <ReportTable report={report} />
+            <ReportTable report={report} accountIds={visibleIds.length < accountIds.length ? visibleIds : []} />
           </>
         ) : (
           <Text role="status">
-            {accountIds.length > 0 && hidden.length === accountIds.length
+            {accountIds.length > 0 && visibleIds.length === 0
               ? 'Alle Konten sind ausgeblendet.'
               : `Die gewählten Konten haben ${report.year} keine Umsätze.`}
           </Text>
@@ -174,12 +194,13 @@ function ReportChart({ report }: { report: Report }) {
 }
 
 /**
- * Lists the amounts of all categories by month, first those with a yearly surplus, then the others.
+ * Lists the amounts of all categories by month, first those with a yearly surplus, then the others. Each amount links to
+ * its transactions.
  *
- * @param props - The report to show.
+ * @param props - The report to show and the ids of the accounts it covers, empty for all.
  * @returns The section with the table. Months without figures are left out unless the user asks for them.
  */
-function ReportTable({ report }: { report: Report }) {
+function ReportTable({ report, accountIds }: { report: Report; accountIds: string[] }) {
   const [showAll, setShowAll] = useState(false)
   const shown = months.map((_, index) => index).filter((index) => showAll || hasFigures(report, index))
   const categories = [...report.categories].sort(bySize)
@@ -187,6 +208,7 @@ function ReportTable({ report }: { report: Report }) {
     months: report.expenses.months.map((amount) => -amount),
     total: -report.expenses.total,
   }
+  const common = { year: Number(report.year), accountIds, shown }
 
   /**
    * Renders the rows of categories and their subcategories.
@@ -195,17 +217,28 @@ function ReportTable({ report }: { report: Report }) {
    * @returns One row for each category, directly followed by its subcategories.
    */
   const renderCategories = (rows: Report['categories']) =>
-    rows.map((category, index) => [
-      // Names are not unique.
-      <FigureRow key={index} name={category.name} row={category} shown={shown} />,
+    rows.map((category) => [
+      <FigureRow
+        key={category.id}
+        {...common}
+        name={category.name}
+        row={category}
+        filters={{ categoryId: String(category.id) }}
+      />,
       ...[...category.subcategories]
         .sort(bySize)
-        .map((row, subIndex) => (
+        .map((row) => (
           <FigureRow
-            key={`${index}-${subIndex}`}
+            key={row.id ?? `${category.id}-own`}
+            {...common}
             name={row.name ?? 'Ohne Unterkategorie'}
+            parentName={category.name}
             row={row}
-            shown={shown}
+            filters={
+              row.id === null
+                ? { categoryId: String(category.id), withoutSubcategories: 'true' }
+                : { categoryId: String(row.id) }
+            }
             kind="sub"
           />
         )),
@@ -238,17 +271,27 @@ function ReportTable({ report }: { report: Report }) {
           <Table.Tbody>
             {renderCategories(categories.filter((category) => category.total > 0))}
             {report.uncategorizedIncome && (
-              <FigureRow name="Ohne Kategorie" row={report.uncategorizedIncome} shown={shown} />
+              <FigureRow
+                {...common}
+                name="Ohne Kategorie"
+                row={report.uncategorizedIncome}
+                filters={{ uncategorized: 'true', type: 'income' }}
+              />
             )}
-            <FigureRow name="Einnahmen" row={report.income} shown={shown} kind="subtotal" />
+            <FigureRow {...common} name="Einnahmen" row={report.income} filters={{ type: 'income' }} kind="subtotal" />
             {renderCategories(categories.filter((category) => category.total <= 0))}
             {report.uncategorizedExpenses && (
-              <FigureRow name="Ohne Kategorie" row={report.uncategorizedExpenses} shown={shown} />
+              <FigureRow
+                {...common}
+                name="Ohne Kategorie"
+                row={report.uncategorizedExpenses}
+                filters={{ uncategorized: 'true', type: 'expense' }}
+              />
             )}
-            <FigureRow name="Ausgaben" row={expenses} shown={shown} kind="subtotal" />
+            <FigureRow {...common} name="Ausgaben" row={expenses} filters={{ type: 'expense' }} kind="subtotal" />
           </Table.Tbody>
           <Table.Tfoot>
-            <FigureRow name="Übrig" row={report.net} shown={shown} />
+            <FigureRow {...common} name="Übrig" row={report.net} />
           </Table.Tfoot>
         </Table>
       </Table.ScrollContainer>
@@ -263,7 +306,14 @@ function ReportTable({ report }: { report: Report }) {
 /** The content of a {@link FigureRow}. */
 interface FigureRowProps {
   name: string
+  /** The category that a subcategory belongs to. */
+  parentName?: string
   row: Row
+  /** Select the row's transactions in the list, beside period and accounts. Without them, the amounts are no links. */
+  filters?: Record<string, string>
+  year: number
+  /** The accounts that the amounts cover, empty for all. */
+  accountIds: string[]
   /** The months to show, from 0 to 11. */
   shown: number[]
   /** Indents a subcategory and emphasises a subtotal. */
@@ -271,12 +321,46 @@ interface FigureRowProps {
 }
 
 /**
- * One table row with the amounts of the shown months and the total of the year.
+ * One table row with the amounts of the shown months and the total of the year, each a link to its transactions.
  *
- * @param props - The row's label and figures, and what kind of row it is.
+ * @param props - The row's label and figures, what they cover, and what kind of row it is.
  * @returns The table row, with a dash for each amount of zero.
  */
-function FigureRow({ name, row, shown, kind }: FigureRowProps) {
+function FigureRow({ name, parentName, row, filters, year, accountIds, shown, kind }: FigureRowProps) {
+  /**
+   * Renders one amount of the row.
+   *
+   * @param amount - The amount in euros.
+   * @param month - Its month from 0 to 11, or null for the whole year.
+   * @returns A dash for zero, the bare amount in a row without filters, otherwise a link to the transaction list.
+   */
+  const renderAmount = (amount: number, month: number | null) => {
+    if (amount === 0) {
+      return '–'
+    }
+    if (!filters) {
+      return formatMoney(amount)
+    }
+    // Day 0 is the last day of the month before.
+    const [from, to] = [Date.UTC(year, month ?? 0), Date.UTC(year, (month ?? 11) + 1, 0)].map((day) =>
+      new Date(day).toISOString().slice(0, 10),
+    )
+    const query = new URLSearchParams({ ...filters, from, to })
+    accountIds.forEach((id) => query.append('accountId', id))
+    const rowName = parentName ? `${parentName} › ${name}` : name
+    const period = month === null ? year : `${longMonths[month]} ${year}`
+    return (
+      <Anchor
+        component={Link}
+        to={`/umsaetze?${query}`}
+        inherit
+        aria-label={`${rowName}, ${period}: ${formatMoney(amount)}`}
+      >
+        {formatMoney(amount)}
+      </Anchor>
+    )
+  }
+
   return (
     <Table.Tr className={kind === 'subtotal' ? kind : undefined}>
       <Table.Th scope="row" className="nameColumn" pl={kind === 'sub' ? 24 : undefined} c={kind === 'sub' ? 'dimmed' : undefined}>
@@ -284,11 +368,11 @@ function FigureRow({ name, row, shown, kind }: FigureRowProps) {
       </Table.Th>
       {shown.map((index) => (
         <Table.Td key={index} className="amount">
-          {row.months[index] === 0 ? '–' : formatMoney(row.months[index])}
+          {renderAmount(row.months[index], index)}
         </Table.Td>
       ))}
       <Table.Td className="amount" fw={kind === 'subtotal' ? undefined : 650}>
-        {row.total === 0 ? '–' : formatMoney(row.total)}
+        {renderAmount(row.total, null)}
       </Table.Td>
     </Table.Tr>
   )
