@@ -26,7 +26,7 @@ export interface Transaction {
   uncertain: boolean
 }
 
-/** The backend's answer to a search for transactions, newest first. */
+/** The backend's answer to a search for transactions, in the requested order. */
 export interface TransactionList {
   transactions: Transaction[]
   /** The number of all matches, of which the list may hold only the first. */
