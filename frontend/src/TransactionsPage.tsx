@@ -43,10 +43,17 @@ const typeOptions = [
 
 type FilterName = (typeof filterNames)[number]
 
+/** The parameters of the order, named alike in the address and in the backend's API. */
+const sortNames = ['sort', 'ascending'] as const
+
+/** The columns that the backend can sort by. */
+type SortColumn = 'date' | 'counterparty' | 'account' | 'category' | 'amount'
+
 /**
- * Lists transactions and transfers. The user can filter them, assign categories and merge two entries into a transfer.
- * A click on a transaction opens its details, from where the user can step through the list. The address holds the
- * filters that are set and the open entry, so that a reload or a bookmark shows the same.
+ * Lists transactions and transfers. The user can filter and sort them, assign categories and merge two entries into a
+ * transfer. A click on a transaction opens its details, from where the user can step through the list. The address
+ * holds the filters that are set, the order unless it is the default, newest first, and the open entry, so that a reload
+ * or a bookmark shows the same.
  *
  * @returns The page.
  */
@@ -83,6 +90,12 @@ export function TransactionsPage() {
     [...searchParams].filter(([name, value]) => value && filterNames.some((filterName) => filterName === name)),
   )
   const filtered = query.size > 0
+  for (const name of sortNames) {
+    const value = searchParams.get(name)
+    if (value) {
+      query.set(name, value)
+    }
+  }
   query.set('limit', String(limit))
   const [debouncedQuery] = useDebouncedValue(query.toString(), 250)
 
@@ -103,7 +116,9 @@ export function TransactionsPage() {
     const complete = entries.length >= result.total
     const index = entries.findIndex((entry) => entry.id === openId)
     let newGone: typeof gone = null
-    // With other filters, a missing entry may also be among those that are not loaded.
+    // With other filters or another order, a missing entry may also be among those that are not loaded.
+    // shortcut: so may one with a new category in a list sorted by category, which then counts as gone. Ask the backend
+    // for the position if that confuses users.
     if (openId !== null && index < 0 && list && nextIndex >= 0 && (complete || resultQuery === listQuery)) {
       const ids = new Set(entries.map((entry) => entry.id))
       const before = list.transactions.slice(0, previousIndex + 1).findLast((entry) => ids.has(entry.id))
@@ -154,12 +169,12 @@ export function TransactionsPage() {
   const filterValue = (name: FilterName) => searchParams.get(name) ?? ''
 
   /**
-   * Changes some of the filters and shows the first entries again. Replaces the history entry, so that one Back leaves
+   * Changes some of the filters or the order and shows the first entries again. Replaces the history entry, so that one Back leaves
    * the page.
    *
-   * @param change - The new values of the filters to change. Empty ones are removed from the address.
+   * @param change - The new values of the parameters to change. Empty ones are removed from the address.
    */
-  function changeFilter(change: Partial<Record<FilterName, string | string[]>>) {
+  function changeFilter(change: Partial<Record<FilterName | (typeof sortNames)[number], string | string[]>>) {
     const next = new URLSearchParams(searchParams)
     for (const [name, values] of Object.entries(change)) {
       next.delete(name)
@@ -172,6 +187,17 @@ export function TransactionsPage() {
     setSearchParams(next, { replace: true })
     setLimit(pageSize)
     setAwaitingNext(false)
+  }
+
+  /**
+   * Sorts by a column, or reverses the order if the list is already sorted by it. A new column starts with the smallest
+   * value, so with the largest expense, but dates start with the newest.
+   *
+   * @param column - The column whose heading was clicked.
+   */
+  function sortBy(column: SortColumn) {
+    const upwards = column === sortedColumn ? !ascending : column !== 'date'
+    changeFilter({ sort: column === 'date' ? '' : column, ascending: upwards ? 'true' : '' })
   }
 
   /**
@@ -319,6 +345,10 @@ export function TransactionsPage() {
     }
   }
 
+  const sortedColumn = searchParams.get('sort') || 'date'
+  const ascending = searchParams.get('ascending') === 'true'
+  /** What all sortable headings have in common. */
+  const order = { sortedColumn, ascending, onSort: sortBy }
   const chosenCategory =
     filterValue('categoryId') + (filterValue('withoutSubcategories') === 'true' ? withoutSubcategories : '')
   const previous = list?.transactions[previousIndex]
@@ -498,16 +528,11 @@ export function TransactionsPage() {
                         onChange={(event) => select(event.currentTarget.checked ? list.transactions : [])}
                       />
                     </Table.Th>
-                    <Table.Th w="11%">Datum</Table.Th>
-                    <Table.Th w="27%">Gegenüber und Zweck</Table.Th>
-                    <Table.Th w="11%" className="wide">
-                      Konto</Table.Th>
-                    <Table.Th w="33%" className="wide">
-                      Kategorie
-                    </Table.Th>
-                    <Table.Th w="12%" className="amount">
-                      Betrag
-                    </Table.Th>
+                    <SortableHeading w="11%" column="date" label="Datum" {...order} />
+                    <SortableHeading w="27%" column="counterparty" label="Gegenüber und Zweck" {...order} />
+                    <SortableHeading w="11%" column="account" label="Konto" className="wide" {...order} />
+                    <SortableHeading w="33%" column="category" label="Kategorie" className="wide" {...order} />
+                    <SortableHeading w="12%" column="amount" label="Betrag" className="amount" {...order} />
                     <Table.Th w="3%" />
                   </Table.Tr>
                 </Table.Thead>
@@ -637,6 +662,39 @@ export function TransactionsPage() {
         />
       )}
     </>
+  )
+}
+
+/** The content of a {@link SortableHeading}. */
+interface SortableHeadingProps {
+  column: SortColumn
+  label: string
+  /** The width of the column. */
+  w: string
+  className?: string
+  /** The column by which the list is sorted now. */
+  sortedColumn: string
+  /** Whether the smallest value comes first now. */
+  ascending: boolean
+  /** Sorts by a column, or reverses the order if it is the current one. */
+  onSort: (column: SortColumn) => void
+}
+
+/**
+ * The heading of a column that sorts the list when it is clicked.
+ *
+ * @param props - The column, the current order and how to change it.
+ * @returns The heading, with an arrow and the direction for screen readers if the list is sorted by this column.
+ */
+function SortableHeading({ column, label, w, className, sortedColumn, ascending, onSort }: SortableHeadingProps) {
+  const sorted = column === sortedColumn
+  return (
+    <Table.Th w={w} className={className} aria-sort={sorted ? (ascending ? 'ascending' : 'descending') : undefined}>
+      <UnstyledButton className="sortButton" onClick={() => onSort(column)}>
+        {label}
+        {sorted && <span aria-hidden="true">{ascending ? ' ↑' : ' ↓'}</span>}
+      </UnstyledButton>
+    </Table.Th>
   )
 }
 

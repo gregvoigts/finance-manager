@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Claims;
 using FinanceManager.Auth;
 using FinanceManager.Data;
@@ -22,7 +23,7 @@ public static class TransactionEndpoints
     }
 
     /// <summary>
-    /// Returns the newest matching transactions and transfers, at most <paramref name="limit"/>, and the number of all
+    /// Returns the first matching transactions and transfers, the newest unless sorted otherwise, at most <paramref name="limit"/>, and the number of all
     /// matches. A transfer is listed once, seen from the sender if that side matches, otherwise from the recipient. Its
     /// amount is to be shown with a sign only if AmountHasSign, which means that exactly one of its accounts is selected.
     /// Transfers have no category but do not count as uncategorized. Whether an AI categorization is uncertain depends
@@ -46,9 +47,11 @@ public static class TransactionEndpoints
     /// <param name="ai">Whether to list only transactions categorized by the AI.</param>
     /// <param name="uncertain">Whether to list only transactions whose AI categorization is uncertain.</param>
     /// <param name="type">"income", "expense", "transfer" or null for all entries.</param>
+    /// <param name="sort">The column to sort by: "date", "counterparty", "account", "category" or "amount".</param>
+    /// <param name="ascending">Whether the smallest value comes first instead of the largest.</param>
     /// <param name="limit">The highest number of entries to return.</param>
     /// <returns>
-    /// The entries as Transactions and the number of all matches as Total, or a problem if the type is unknown.
+    /// The entries as Transactions and the number of all matches as Total, or a problem if the type or column is unknown.
     /// </returns>
     private static async Task<IResult> ListAsync(
         ClaimsPrincipal user,
@@ -65,11 +68,18 @@ public static class TransactionEndpoints
         bool ai = false,
         bool uncertain = false,
         string? type = null,
+        string sort = "date",
+        bool ascending = false,
         int limit = 200)
     {
         if (type is not (null or "income" or "expense" or "transfer"))
         {
             return Results.Problem("Diesen Typ gibt es nicht.", statusCode: 400);
+        }
+
+        if (sort is not ("date" or "counterparty" or "account" or "category" or "amount"))
+        {
+            return Results.Problem("Nach dieser Spalte lässt sich nicht sortieren.", statusCode: 400);
         }
 
         var userId = user.GetId();
@@ -122,8 +132,7 @@ public static class TransactionEndpoints
 
         return Results.Ok(new
         {
-            Transactions = await sides
-                .OrderByDescending(side => side.BookingDate).ThenBy(side => side.MovementId)
+            Transactions = await Sort(sides, sort, ascending, accountId)
                 .Take(Math.Max(limit, 0))
                 .Select(side => new
                 {
@@ -163,6 +172,52 @@ public static class TransactionEndpoints
                 .ToListAsync(cancellationToken),
             Total = await sides.CountAsync(cancellationToken),
         });
+    }
+
+    /// <summary>
+    /// Sorts the list by what its rows show. Entries without a category come last in both directions when sorting by
+    /// category. Equal entries are sorted by newest booking date and then by number, so that the order is always the same.
+    /// </summary>
+    /// <param name="sides">The side of each entry from which it is listed.</param>
+    /// <param name="sort">The column as in the address. Any unknown one sorts by date.</param>
+    /// <param name="ascending">Whether the smallest value comes first instead of the largest.</param>
+    /// <param name="accountId">The selected accounts, which decide whether a transfer's amount has a sign.</param>
+    /// <returns>The sorted sides.</returns>
+    private static IQueryable<MovementSide> Sort(
+        IQueryable<MovementSide> sides, string sort, bool ascending, int[] accountId)
+    {
+        // The database itself compares by character code, which puts "aldi" and "Äpfel" after "Zoo".
+        const string German = "de-x-icu";
+        IOrderedQueryable<MovementSide> sorted = sort switch
+        {
+            "counterparty" => SortBy(side => EF.Functions.Collate(
+                side.Movement.Sides.Count > 1 ? "Umbuchung" : side.Counterparty, German)),
+            "account" => SortBy(side => EF.Functions.Collate(
+                side.Movement.Sides
+                    .OrderBy(either => either.Amount).ThenBy(either => either.AccountId)
+                    .Select(either => either.Account.Name)
+                    .First(),
+                German)),
+            "category" => SortBy(side => EF.Functions.Collate(
+                side.Movement.Category!.ParentId == null
+                    ? side.Movement.Category.Name
+                    : side.Movement.Category.Parent!.Name + " › " + side.Movement.Category.Name,
+                German)),
+            "amount" => SortBy(side =>
+                side.Movement.Sides.Count == 1
+                    || side.Movement.Sides.Count(either => accountId.Contains(either.AccountId)) == 1
+                    ? side.Amount
+                    : Math.Abs(side.Amount)),
+            _ => SortBy(side => side.BookingDate),
+        };
+        return sorted.ThenByDescending(side => side.BookingDate).ThenBy(side => side.MovementId);
+
+        IOrderedQueryable<MovementSide> SortBy<TKey>(Expression<Func<MovementSide, TKey>> key)
+        {
+            IOrderedQueryable<MovementSide> withoutCategoryLast =
+                sides.OrderBy(side => sort == "category" && side.Movement.CategoryId == null);
+            return ascending ? withoutCategoryLast.ThenBy(key) : withoutCategoryLast.ThenByDescending(key);
+        }
     }
 
     /// <summary>

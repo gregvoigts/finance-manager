@@ -155,6 +155,17 @@ h2 {
   white-space: nowrap;
 }
 
+.sortButton {
+  min-height: 24px;
+  color: inherit;
+  font-size: inherit;
+}
+
+.sortButton:hover,
+[aria-sort] > .sortButton {
+  color: var(--mantine-color-text);
+}
+
 /* Keeps the names visible while the months scroll. */
 .nameColumn {
   position: sticky;
