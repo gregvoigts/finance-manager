@@ -2,13 +2,19 @@ import { Alert, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 
+/** The state of the AI categorization. */
 interface Status {
   active: boolean
   /** Why the last run failed, null after a successful one. */
   error: string | null
 }
 
-/** Starts the AI categorization and shows whether it is running and why it last failed. */
+/**
+ * Starts the AI categorization and shows whether it is running and why it last failed.
+ *
+ * @param props - What to do when a run has finished.
+ * @returns The button with the current state.
+ */
 export function AiCategorization({ onFinished }: { onFinished: () => void }) {
   const [status, setStatus] = useState<Status>()
   const [error, setError] = useState<string>()
@@ -41,6 +47,7 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
     return () => clearInterval(timer)
   }, [active, load, onFinished])
 
+  /** Starts a run, or shows why that failed. */
   async function start() {
     try {
       await api('/ai-categorization', 'POST')
@@ -54,18 +61,18 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
 
   return (
     <Stack gap="xs">
-      <Group>
-        <Button variant="default" onClick={start} disabled={active}>
-          Umsätze ohne Kategorie per KI zuordnen
-        </Button>
-        <Group gap="xs" role="status">
+      <Group justify="flex-end" gap={0}>
+        <Group gap="xs" mr={active ? 'md' : 0} role="status">
           {active && (
             <>
               <Loader size="xs" aria-hidden />
-              <Text size="sm">KI-Zuordnung läuft …</Text>
+              <Text>KI-Zuordnung läuft …</Text>
             </>
           )}
         </Group>
+        <Button onClick={start} disabled={active}>
+          Umsätze ohne Kategorie per KI zuordnen
+        </Button>
       </Group>
       {errorText && (
         <Alert color="red" title="KI-Zuordnung fehlgeschlagen">

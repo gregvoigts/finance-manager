@@ -1,7 +1,8 @@
-import { Alert, Button, Checkbox, Group, Loader, NumberInput, PasswordInput, Stack, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Checkbox, Flex, Group, Input, Loader, Slider, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from './api'
 
+/** The stored settings. The API key itself never leaves the backend. */
 interface AiSettings {
   url: string
   model: string
@@ -9,17 +10,48 @@ interface AiSettings {
   confidenceThreshold: number
 }
 
-/** Configures and tests the LLM endpoint that categorizes transactions. */
+/** Shows the description of a field below its input. */
+const hintBelow: ('label' | 'input' | 'description' | 'error')[] = ['label', 'input', 'description', 'error']
+
+/** Private and loopback IPv4 addresses, in the form to which the URL parser normalizes them. */
+const localIpv4 = /^(127\.\d+|10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/
+/** Loopback, unique local and link-local IPv6 addresses. */
+const localIpv6 = /^\[(::1\]|f[cd]|fe[89ab])/
+/** Names that public DNS does not resolve, or that a router answers itself. */
+const localName = /^[^.:]+$|\.(localhost|local|lan|internal|home\.arpa|fritz\.box)$/
+
+/**
+ * Tells whether an address belongs to the home network, so that the data sent to it stays there.
+ *
+ * @param url - The address as entered.
+ * @returns Undefined while the address is incomplete.
+ */
+function isLocal(url: string) {
+  const host = URL.canParse(url) ? new URL(url).hostname : ''
+  return host === '' ? undefined : localIpv4.test(host) || localIpv6.test(host) || localName.test(host)
+}
+
+/**
+ * Configures and tests the LLM endpoint that categorizes transactions, and explains which data it receives.
+ *
+ * @returns The page.
+ */
 export function AiSettingsPage() {
   const [saved, setSaved] = useState<AiSettings>()
   const [url, setUrl] = useState('')
   const [model, setModel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [removeKey, setRemoveKey] = useState(false)
-  const [threshold, setThreshold] = useState<number | string>('')
+  const [threshold, setThreshold] = useState(0)
+  const [showKey, setShowKey] = useState(false)
   const [busy, setBusy] = useState<'save' | 'test'>()
   const [result, setResult] = useState<{ ok: boolean; text: string }>()
 
+  /**
+   * Loads the stored settings into the form.
+   *
+   * @throws Error with a message for the user if that fails.
+   */
   async function load() {
     const settings = await api<AiSettings>('/ai-settings')
     setSaved(settings)
@@ -34,6 +66,13 @@ export function AiSettingsPage() {
     load().catch((e: Error) => setResult({ ok: false, text: e.message }))
   }, [])
 
+  /**
+   * Runs a request and shows its result.
+   *
+   * @param action - Which button to show as busy.
+   * @param call - Sends the request.
+   * @param success - The message to show if it succeeds.
+   */
   async function run(action: 'save' | 'test', call: () => Promise<void>, success: string) {
     setBusy(action)
     setResult(undefined)
@@ -46,6 +85,11 @@ export function AiSettingsPage() {
     setBusy(undefined)
   }
 
+  /**
+   * Saves the form.
+   *
+   * @param event - The form's submit event.
+   */
   function save(event: FormEvent) {
     event.preventDefault()
     // For the backend, null keeps the stored key and an empty text removes it.
@@ -56,18 +100,12 @@ export function AiSettingsPage() {
         await api('/ai-settings', 'PUT', { url, model, apiKey: newKey, confidenceThreshold: threshold })
         await load()
       },
-      'Die Einstellungen sind gespeichert.',
+      'Einstellungen gespeichert',
     )
   }
 
-  const message = result && (
-    <Alert color={result.ok ? 'green' : 'red'} role={result.ok ? 'status' : 'alert'}>
-      {result.text}
-    </Alert>
-  )
-
   if (!saved) {
-    return message ?? <Loader aria-label="Wird geladen" />
+    return result ? <Alert color="red">{result.text}</Alert> : <Loader aria-label="Wird geladen" />
   }
 
   const changed =
@@ -76,79 +114,141 @@ export function AiSettingsPage() {
     apiKey !== '' ||
     removeKey ||
     threshold !== saved.confidenceThreshold
+  const local = isLocal(url)
 
   return (
-    <Stack component="form" onSubmit={save} maw={560}>
-      <Title order={2}>KI-Einstellungen</Title>
-      <Alert color="yellow" title="Cloud-Dienste erhalten deine Umsatzdaten">
-        Nach jedem Import sendet die App Gegenüber, Verwendungszweck und Betrag der Umsätze ohne Kategorie an die
-        eingetragene Adresse, dazu deine Kategorien und Beispiele deiner eigenen Zuordnungen. Die Beispiele enthalten
-        nur Gegenüber und Kategorie. Gehört die Adresse zu einem Cloud-Dienst, verlassen diese Daten
-        dein Heimnetz. Mit einem lokalen Modell, etwa in LM Studio oder Ollama, bleiben sie dort.
-      </Alert>
-      <TextInput
-        label="Adresse"
-        description="Zum Beispiel http://host.docker.internal:11434/v1 für Ollama auf demselben Rechner"
-        type="url"
-        value={url}
-        onChange={(event) => setUrl(event.currentTarget.value)}
-        required
-      />
-      <TextInput
-        label="Modell"
-        description="Genau wie im KI-Dienst angezeigt"
-        value={model}
-        onChange={(event) => setModel(event.currentTarget.value)}
-        autoCapitalize="none"
-        spellCheck={false}
-        required
-      />
-      <PasswordInput
-        label="API-Schlüssel (optional)"
-        description={
-          saved.hasApiKey
-            ? 'Ein Schlüssel ist gespeichert. Leer lassen, um ihn zu behalten; bei einer neuen Adresse erneut eingeben.'
-            : 'Kein Schlüssel gespeichert. Lokale Dienste brauchen meist keinen.'
-        }
-        value={apiKey}
-        onChange={(event) => setApiKey(event.currentTarget.value)}
-        // Keeps the browser from filling in the login password.
-        autoComplete="new-password"
-        disabled={removeKey}
-      />
-      {saved.hasApiKey && (
-        <Checkbox
-          label="Gespeicherten API-Schlüssel entfernen"
-          checked={removeKey}
-          onChange={(event) => setRemoveKey(event.currentTarget.checked)}
-        />
-      )}
-      <NumberInput
-        label="Schwelle für unsichere Zuordnungen"
-        description="Zuordnungen mit geringerer Konfidenz werden als unsicher markiert"
-        value={threshold}
-        onChange={setThreshold}
-        min={0}
-        max={100}
-        allowDecimal={false}
-        suffix=" %"
-        required
-      />
-      {message}
-      <Group>
-        <Button type="submit" loading={busy === 'save'} disabled={busy === 'test'}>
-          Speichern
-        </Button>
-        <Button
-          variant="default"
-          onClick={() => run('test', () => api('/ai-settings/test', 'POST'), 'Die Verbindung funktioniert.')}
-          loading={busy === 'test'}
-          disabled={changed || saved.url === '' || busy === 'save'}
-        >
-          Verbindung testen
-        </Button>
-      </Group>
-      {(changed || saved.url === '') && 'Getestet werden die gespeicherten Einstellungen. Speichere sie zuerst.'}
+    <Stack gap={32}>
+      <Title order={1}>KI-Einstellungen</Title>
+      <Flex wrap="wrap" gap="40px 64px" align="flex-start">
+        <Stack component="form" onSubmit={save} flex="1 1 380px" miw={0} maw={540} gap={24}>
+          <TextInput
+            label="Adresse"
+            description="Zum Beispiel http://host.docker.internal:11434/v1 für Ollama auf demselben Rechner"
+            inputWrapperOrder={hintBelow}
+            type="url"
+            value={url}
+            onChange={(event) => setUrl(event.currentTarget.value)}
+            required
+          />
+          <TextInput
+            label="Modell"
+            description="Genau wie im KI-Dienst angezeigt"
+            inputWrapperOrder={hintBelow}
+            value={model}
+            onChange={(event) => setModel(event.currentTarget.value)}
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+          <Input.Wrapper
+            id="api-key"
+            label="API-Schlüssel (optional)"
+            description={
+              saved.hasApiKey
+                ? 'Ein Schlüssel ist gespeichert. Leer lassen, um ihn zu behalten; bei einer neuen Adresse erneut eingeben.'
+                : 'Kein Schlüssel gespeichert. Lokale Dienste brauchen meist keinen.'
+            }
+            inputWrapperOrder={hintBelow}
+          >
+            <Group gap={8} wrap="nowrap" align="flex-start">
+              <Input
+                id="api-key"
+                flex={1}
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(event) => setApiKey(event.currentTarget.value)}
+                // Keeps the browser from filling in the login password.
+                autoComplete="new-password"
+                disabled={removeKey}
+              />
+              <Button variant="default" onClick={() => setShowKey(!showKey)}>
+                {showKey ? 'Verbergen' : 'Anzeigen'}
+              </Button>
+            </Group>
+          </Input.Wrapper>
+          {saved.hasApiKey && (
+            <Checkbox
+              label="Gespeicherten API-Schlüssel entfernen"
+              checked={removeKey}
+              onChange={(event) => setRemoveKey(event.currentTarget.checked)}
+            />
+          )}
+          <div>
+            <Group justify="space-between" align="baseline">
+              <Text fw={600}>Schwelle für unsichere Zuordnungen</Text>
+              <Text fz={19} fw={700}>
+                {threshold} %
+              </Text>
+            </Group>
+            <Slider
+              mt={20}
+              mb={14}
+              step={5}
+              label={null}
+              thumbLabel="Schwelle für unsichere Zuordnungen in Prozent"
+              value={threshold}
+              onChange={setThreshold}
+            />
+            <Text size="xs" c="dimmed">
+              Ist sich die KI zu weniger als {threshold} % sicher, landet der Umsatz bei den unsicheren.
+            </Text>
+          </div>
+          {result && !result.ok && <Alert color="red">{result.text}</Alert>}
+          <Group>
+            <Button type="submit" loading={busy === 'save'} disabled={busy === 'test'}>
+              Einstellungen speichern
+            </Button>
+            <Button
+              variant="default"
+              onClick={() => run('test', () => api('/ai-settings/test', 'POST'), 'Die Verbindung funktioniert')}
+              loading={busy === 'test'}
+              disabled={changed || saved.url === '' || busy === 'save'}
+            >
+              Verbindung testen
+            </Button>
+            <Text fw={600} role="status">
+              {result?.ok && result.text}
+            </Text>
+          </Group>
+          {(changed || saved.url === '') && (
+            <Text size="xs" c="dimmed">
+              Getestet werden die gespeicherten Einstellungen. Speichere sie zuerst.
+            </Text>
+          )}
+        </Stack>
+        <Stack component="aside" aria-label="Datenschutz" flex="1 1 320px" miw={0} maw={460} gap={24}>
+          {local === true && (
+            <Alert color="green" title="Deine Daten bleiben im Heimnetz">
+              Die eingetragene Adresse ist lokal.
+            </Alert>
+          )}
+          {local === false && (
+            <Alert color="orange" title="Deine Umsatzdaten verlassen das Heimnetz">
+              Diese Adresse ist nicht lokal. Mit einem lokalen Modell, etwa in LM Studio oder Ollama, bleiben die Daten
+              bei dir.
+            </Alert>
+          )}
+          <Stack gap={12}>
+            <Title order={2}>Das sendet die App nach jedem Import</Title>
+            <Table>
+              <Table.Tbody>
+                {[
+                  { name: 'Umsätze ohne Kategorie', content: 'Gegenüber, Verwendungszweck und Betrag' },
+                  { name: 'Deine Kategorien', content: 'Alle Namen' },
+                  { name: 'Deine Zuordnungen', content: 'Als Beispiele, nur Gegenüber und Kategorie' },
+                ].map(({ name, content }) => (
+                  <Table.Tr key={name}>
+                    <Table.Th scope="row" w="44%" fw={600} style={{ verticalAlign: 'top' }}>
+                      {name}
+                    </Table.Th>
+                    <Table.Td>{content}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Stack>
+        </Stack>
+      </Flex>
     </Stack>
   )
 }

@@ -51,7 +51,21 @@ export function useOverview() {
 
 const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
 
-export const formatMoney = (amount: number) => euro.format(amount)
+/**
+ * Formats an amount for display.
+ *
+ * @param amount - The amount in euros.
+ * @returns The amount with two decimals, the currency and, if negative, a typographic minus sign.
+ */
+export const formatMoney = (amount: number) => euro.format(amount).replace('-', '−')
+
+/**
+ * Formats the amount of a movement, whose direction matters even if it is positive.
+ *
+ * @param amount - The amount in euros, negative when money leaves the account.
+ * @returns The amount as in {@link formatMoney}, with a plus sign if it is positive.
+ */
+export const formatSignedMoney = (amount: number) => (amount > 0 ? '+' : '') + formatMoney(amount)
 
 /** Formats an ISO date without a time, such as 2026-12-26. */
 export const formatDate = (date: string) =>

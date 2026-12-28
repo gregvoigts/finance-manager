@@ -1,67 +1,84 @@
-import { Alert, Button, Group, Loader, Modal, NumberInput, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Flex, Group, Loader, Modal, NumberInput, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useEffect, useState, type FormEvent } from 'react'
 import { formatDate, formatIban, formatMoney, useOverview, type Account } from './accounts'
 import { api } from './api'
 import { BalanceGapWarning } from './BalanceGapWarning'
 
+/** What the user is currently doing with the accounts. */
 type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Account }
 
+/**
+ * Lists the accounts with their newest reported balance. The user can create, rename and delete them and report
+ * balances.
+ *
+ * @returns The page.
+ */
 export function AccountsPage() {
   const { overview, error, reload } = useOverview()
   const [action, setAction] = useState<Action>()
   const [deleting, setDeleting] = useState<Account>()
+  const closeAction = () => setAction(undefined)
 
   return (
-    <Stack>
+    <Stack gap={32}>
       <Group justify="space-between">
-        <Title order={2}>Konten</Title>
+        <Title order={1}>Konten</Title>
         <Button onClick={() => setAction({ kind: 'create' })}>Konto anlegen</Button>
       </Group>
+      {action?.kind === 'create' && <AccountForm action={action} onClose={closeAction} onSaved={reload} />}
       {error && <Alert color="red">{error}</Alert>}
       {!overview && !error && <Loader aria-label="Wird geladen" />}
       {overview?.accounts.length === 0 && <Text>Du hast noch keine Konten.</Text>}
       {overview?.accounts.map((account) => (
         <BalanceGapWarning key={account.id} accountName={account.name} gaps={account.balanceGaps} />
       ))}
-      {overview && overview.accounts.length > 0 && (
-        <Table.ScrollContainer minWidth={820}>
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>IBAN</Table.Th>
-                <Table.Th>Neuester gemeldeter Kontostand</Table.Th>
-                <Table.Th aria-label="Aktionen" />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {overview.accounts.map((account) => (
-                <Table.Tr key={account.id}>
-                  <Table.Td>{account.name}</Table.Td>
-                  <Table.Td>{account.iban ? formatIban(account.iban) : '–'}</Table.Td>
-                  <Table.Td>
-                    {formatMoney(account.reportedBalance)} am {formatDate(account.reportedDate)}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group justify="flex-end" gap="xs" wrap="nowrap">
-                      <Button size="xs" variant="default" onClick={() => setAction({ kind: 'rename', account })}>
-                        Umbenennen
-                      </Button>
-                      <Button size="xs" variant="default" onClick={() => setAction({ kind: 'balance', account })}>
-                        Kontostand melden
-                      </Button>
-                      <Button size="xs" variant="outline" color="red" onClick={() => setDeleting(account)}>
-                        Löschen
-                      </Button>
-                    </Group>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+      <div>
+        {overview?.accounts.map((account) => (
+          <Stack
+            key={account.id}
+            component="section"
+            aria-label={account.name}
+            gap={20}
+            py={28}
+            style={{ borderTop: '1px solid var(--line)' }}
+          >
+            <Group justify="space-between" align="flex-start" gap="12px 32px">
+              <div>
+                <Title order={2}>{account.name}</Title>
+                <Text c="dimmed" lts="0.02em">
+                  {account.iban ? formatIban(account.iban) : 'Ohne IBAN'}
+                </Text>
+              </div>
+              <Text component="div" ta="right" c="dimmed">
+                <Text fz={26} fw={700} lh={1.2} lts="-0.02em" c="var(--mantine-color-text)">
+                  {formatMoney(account.reportedBalance)}
+                </Text>
+                Zuletzt gemeldet am {formatDate(account.reportedDate)}
+              </Text>
+            </Group>
+            {action?.kind === 'balance' && action.account.id === account.id ? (
+              <AccountForm action={action} onClose={closeAction} onSaved={reload} />
+            ) : (
+              <Group gap={8}>
+                <Button variant="default" onClick={() => setAction({ kind: 'balance', account })}>
+                  Kontostand melden
+                </Button>
+                <Button variant="subtle" onClick={() => setAction({ kind: 'rename', account })}>
+                  Umbenennen
+                </Button>
+                <Button variant="subtle" color="red" onClick={() => setDeleting(account)}>
+                  Löschen
+                </Button>
+              </Group>
+            )}
+          </Stack>
+        ))}
+      </div>
+      {action?.kind === 'rename' && (
+        <Modal opened onClose={closeAction} title="Konto umbenennen" closeButtonProps={{ 'aria-label': 'Schließen' }}>
+          <AccountForm action={action} onClose={closeAction} onSaved={reload} />
+        </Modal>
       )}
-      {action && <ActionModal action={action} onClose={() => setAction(undefined)} onSaved={reload} />}
       {deleting && <DeleteModal account={deleting} onClose={() => setDeleting(undefined)} onDeleted={reload} />}
     </Stack>
   )
@@ -123,9 +140,23 @@ function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClos
   )
 }
 
-const titles = { create: 'Konto anlegen', rename: 'Konto umbenennen', balance: 'Kontostand melden' }
+const submitLabels = { create: 'Konto anlegen', rename: 'Speichern', balance: 'Kontostand melden' }
 
-function ActionModal({ action, onClose, onSaved }: { action: Action; onClose: () => void; onSaved: () => Promise<void> }) {
+/** What an {@link AccountForm} is for. */
+interface AccountFormProps {
+  action: Action
+  onClose: () => void
+  /** Reloads the accounts. The form closes afterwards. */
+  onSaved: () => Promise<void>
+}
+
+/**
+ * The form that creates or renames an account or reports a balance.
+ *
+ * @param props - What to do, and what follows.
+ * @returns The form with the fields that the action needs.
+ */
+function AccountForm({ action, onClose, onSaved }: AccountFormProps) {
   // The Swedish format is the ISO date, here in the user's time zone.
   const today = new Date().toLocaleDateString('sv-SE')
   const [name, setName] = useState(action.kind === 'rename' ? action.account.name : '')
@@ -135,6 +166,11 @@ function ActionModal({ action, onClose, onSaved }: { action: Action; onClose: ()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
 
+  /**
+   * Sends the input to the backend.
+   *
+   * @returns A promise that rejects with a message for the user if the input was not saved.
+   */
   function send() {
     const reported = { balance: parseFloat(String(balance)), balanceDate }
     switch (action.kind) {
@@ -147,6 +183,11 @@ function ActionModal({ action, onClose, onSaved }: { action: Action; onClose: ()
     }
   }
 
+  /**
+   * Saves the input and closes the form, or shows why that failed.
+   *
+   * @param event - The form's submit event.
+   */
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
@@ -162,60 +203,81 @@ function ActionModal({ action, onClose, onSaved }: { action: Action; onClose: ()
   }
 
   return (
-    <Modal opened onClose={onClose} title={titles[action.kind]} closeButtonProps={{ 'aria-label': 'Schließen' }}>
-      <Stack component="form" onSubmit={submit}>
-        {action.kind === 'balance' ? (
-          <Text>
-            {action.account.name}: Es gilt der Kontostand mit dem neuesten Datum. Ein weiterer für dasselbe Datum ersetzt
-            den bisherigen.
-          </Text>
-        ) : (
-          <TextInput
-            label="Name"
-            value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-            maxLength={100}
+    <Flex
+      component="form"
+      onSubmit={submit}
+      wrap="wrap"
+      gap={16}
+      align="flex-end"
+      className={action.kind === 'rename' ? undefined : 'panel'}
+    >
+      {action.kind !== 'balance' && (
+        <TextInput
+          flex="1 1 200px"
+          label="Name"
+          placeholder="z. B. Gemeinschaftskonto"
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
+          maxLength={100}
+          required
+          autoFocus
+          data-autofocus
+        />
+      )}
+      {action.kind === 'create' && (
+        <TextInput
+          flex="2 1 280px"
+          label="IBAN (optional)"
+          placeholder="DE00 0000 0000 0000 0000 00"
+          value={iban}
+          onChange={(event) => setIban(event.currentTarget.value)}
+          aria-describedby="account-hint"
+        />
+      )}
+      {action.kind !== 'rename' && (
+        <>
+          <NumberInput
+            flex="1 1 180px"
+            label="Kontostand in Euro"
+            placeholder="0,00"
+            value={balance}
+            onChange={setBalance}
+            decimalSeparator=","
+            thousandSeparator="."
+            decimalScale={2}
+            hideControls
             required
-            data-autofocus
+            autoFocus={action.kind === 'balance'}
           />
-        )}
-        {action.kind === 'create' && (
           <TextInput
-            label="IBAN"
-            description="Optional. Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich."
-            value={iban}
-            onChange={(event) => setIban(event.currentTarget.value)}
+            flex="1 1 180px"
+            label="Stand vom"
+            type="date"
+            value={balanceDate}
+            onChange={(event) => setBalanceDate(event.currentTarget.value)}
+            max={today}
+            required
           />
-        )}
-        {action.kind !== 'rename' && (
-          <>
-            <NumberInput
-              label="Gemeldeter Kontostand"
-              value={balance}
-              onChange={setBalance}
-              decimalSeparator=","
-              thousandSeparator="."
-              decimalScale={2}
-              suffix=" €"
-              hideControls
-              required
-              data-autofocus={action.kind === 'balance' || undefined}
-            />
-            <TextInput
-              label="Datum"
-              type="date"
-              value={balanceDate}
-              onChange={(event) => setBalanceDate(event.currentTarget.value)}
-              max={today}
-              required
-            />
-          </>
-        )}
-        {error && <Alert color="red">{error}</Alert>}
-        <Button type="submit" loading={busy}>
-          Speichern
-        </Button>
-      </Stack>
-    </Modal>
+        </>
+      )}
+      <Button type="submit" loading={busy}>
+        {submitLabels[action.kind]}
+      </Button>
+      <Button variant="subtle" onClick={onClose}>
+        Abbrechen
+      </Button>
+      {action.kind !== 'rename' && (
+        <Text id="account-hint" size="xs" c="dimmed" w="100%">
+          {action.kind === 'create'
+            ? 'Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich.'
+            : 'Es gilt der Kontostand mit dem neuesten Datum. Ein weiterer für dasselbe Datum ersetzt den bisherigen.'}
+        </Text>
+      )}
+      {error && (
+        <Alert color="red" w="100%">
+          {error}
+        </Alert>
+      )}
+    </Flex>
   )
 }

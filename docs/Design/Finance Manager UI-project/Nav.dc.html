@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Navigation</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="font-family: 'Hanken Grotesk', system-ui, sans-serif; font-size: 15px; color: var(--ink); padding: 32px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; align-items: center; gap: 12px; padding: 0 14px; font-size: 18px; font-weight: 700; letter-spacing: -0.01em">
+<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="4" width="24" height="7" rx="2" fill="var(--in)"></rect><rect x="1" y="15" width="15" height="7" rx="2" fill="var(--out)"></rect></svg>
+<span>Finance Manager</span>
+</div>
+<nav aria-label="Hauptnavigation" style="display: flex; flex-wrap: wrap; gap: 4px">
+<sc-for list="{{links}}" as="i" hint-placeholder-count="7">
+<a href="{{i.href}}" class="{{i.cls}}" aria-current="{{i.cur}}">
+<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{i.d}}"></path></svg>
+<span>{{i.t}}</span>
+</a>
+</sc-for>
+</nav>
+<div class="fm" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 16px 0 0 14px">
+<span style="font-weight: 600">Gregor</span>
+<button type="button" class="btn q">Abmelden</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["Main","Umsaetze","Monatsbericht","Import","Konten","Kategorien","KI"],"default":"Main"},"$preview":{"width":248,"height":560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const a = this.props.active ?? 'Main';
+    const L = [
+      ['Main', 'Übersicht', 'M3 9.5 10 3.5l7 6V16a1 1 0 0 1-1 1h-3.5v-5h-5v5H4a1 1 0 0 1-1-1z'],
+      ['Umsaetze', 'Umsätze', 'M3 5h14M3 10h14M3 15h9'],
+      ['Monatsbericht', 'Monatsbericht', 'M3 17h14M5.5 13.5v-4M10 13.5v-9M14.500 13.500v-6'],
+      ['Import', 'Import', 'M10 3v9M6.500 8.800 10 12.300l3.500-3.500M3.500 13v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3'],
+      ['Konten', 'Konten', 'M3 5.500h14a.5.5 0 0 1 .5.5v8.500a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V6a.5.5 0 0 1 .5-.5zM2.500 9h15'],
+      ['Kategorien', 'Kategorien', 'M3 3.500h6.500l7.500 7.500-6 6-8-8zM6.500 7h.01'],
+      ['KI', 'KI-Einstellungen', 'M3 6h7M14 6h3M12 4v4M3 14h3M10 14h7M8 12v4']
+    ];
+    return { links: L.map(([f, t, d]) => ({ href: f + '.dc.html', t, d, cls: f === a ? 'nl on' : 'nl', cur: f === a ? 'page' : undefined })) };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Konten</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="Konten" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 32px">
+<header style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center">
+<h1>Konten</h1>
+<button type="button" class="btn p" onClick="{{add}}">Konto anlegen</button>
+</header>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{ false }}">
+<form onSubmit="{{stop}}" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: end; padding: 24px; border-radius: 14px; background: var(--sunk)">
+<div style="flex: 1 1 200px"><label class="l" for="kn">Name</label><input id="kn" class="inp" placeholder="z. B. Gemeinschaftskonto"></div>
+<div style="flex: 2 1 280px"><label class="l" for="ki">IBAN</label><input id="ki" class="inp" placeholder="DE00 0000 0000 0000 0000 00"></div>
+<button type="submit" class="btn p">Konto anlegen</button>
+<button type="button" class="btn q" onClick="{{add}}">Abbrechen</button>
+</form>
+</sc-if>
+
+<div style="display: flex; flex-direction: column">
+<sc-for list="{{accs}}" as="a" hint-placeholder-count="2">
+<section aria-label="{{a.n}}" style="border-top: 1px solid var(--line); padding: 28px 0; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px 32px; justify-content: space-between; align-items: flex-start">
+<div><h2>{{a.n}}</h2><p class="mut" style="letter-spacing: 0.02em">{{a.iban}}</p></div>
+<div style="text-align: right"><div style="font-size: 26px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em">{{a.bal}}</div><p class="mut">Zuletzt gemeldet am {{a.d}}</p></div>
+</div>
+<sc-if value="{{a.open}}" hint-placeholder-val="{{ false }}">
+<form onSubmit="{{stop}}" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: end; padding: 24px; border-radius: 14px; background: var(--sunk)">
+<label style="flex: 1 1 180px"><span class="l" style="display: block; font-weight: 600; margin-bottom: 6px">Kontostand in Euro</span><input class="inp" inputmode="decimal" placeholder="0,00"></label>
+<label style="flex: 1 1 180px"><span style="display: block; font-weight: 600; margin-bottom: 6px">Stand vom</span><input class="inp" type="date"></label>
+<button type="submit" class="btn p">Kontostand melden</button>
+<button type="button" class="btn q" onClick="{{a.toggle}}">Abbrechen</button>
+</form>
+</sc-if>
+<sc-if value="{{a.closed}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<button type="button" class="btn" onClick="{{a.toggle}}">Kontostand melden</button>
+<button type="button" class="btn q">Umbenennen</button>
+<button type="button" class="btn d">Löschen</button>
+</div>
+</sc-if>
+</section>
+</sc-for>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { adding: false, open: 1 }; }
+  renderVals() {
+    const s = this.state;
+    return {
+      root: 'fm ' + (this.props.theme ?? 'hell'),
+      adding: s.adding, add: () => this.setState({ adding: !s.adding }),
+      stop: (e) => { e.preventDefault(); this.setState({ adding: false, open: null }); },
+      accs: [['Girokonto', 'DE00 0000 0000 0000 0000 01', '1.842,16 €', '22.12.2026'], ['Tagesgeld', 'DE00 0000 0000 0000 0000 02', '6.400,00 €', '16.12.2026']].map(([n, iban, bal, d], i) => ({ n, iban, bal, d, open: s.open === i, closed: s.open !== i, toggle: () => this.setState({ open: s.open === i ? null : i }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

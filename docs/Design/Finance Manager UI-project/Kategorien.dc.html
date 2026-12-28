@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Kategorien</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="Kategorien" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 32px">
+<h1>Kategorien</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 40px 56px; align-items: flex-start">
+
+<section aria-label="Alle Kategorien" class="scroll" style="flex: 3 1 480px; min-width: 0">
+<table class="t" style="min-width: 460px">
+<thead><tr><th scope="col" style="width: 46%">Name</th><th scope="col" class="n" style="width: 16%">Umsätze</th><th scope="col" style="width: 38%"><br></th></tr></thead>
+<tbody>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="12">
+<tr>
+<th scope="row" style="padding-top: 5px; padding-bottom: 5px"><span style="padding-left: {{r.pad}}; font-weight: {{r.w}}; color: {{r.ink}}">{{r.n}}</span></th>
+<td class="n" style="padding-top: 5px; padding-bottom: 5px">{{r.c}}</td>
+<td style="padding: 5px 0"><div style="display: flex; justify-content: flex-end; gap: 4px"><button type="button" class="btn q" onClick="{{r.edit}}" aria-label="{{r.eLabel}}">Bearbeiten</button><button type="button" class="btn d" onClick="{{r.del}}" aria-label="{{r.dLabel}}">Löschen</button></div></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</section>
+
+<form onSubmit="{{save}}" aria-labelledby="neu" style="flex: 1 1 280px; padding: 24px; border-radius: 14px; background: var(--sunk); display: flex; flex-direction: column; gap: 18px">
+<h2 id="neu">{{title}}</h2>
+<div><label class="l" for="cn">Name</label><input id="cn" class="inp" value="{{name}}" onChange="{{setName}}" placeholder="z. B. Haustier"></div>
+<div><label class="l" for="cp">Übergeordnete Kategorie</label><select id="cp" class="inp" value="{{parent}}" onChange="{{setParent}}"><option value="">Keine</option><sc-for list="{{tops}}" as="t" hint-placeholder-count="3"><option value="{{t}}">{{t}}</option></sc-for></select></div>
+<button type="submit" class="btn p">{{cta}}</button>
+<sc-if value="{{editing}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn q" onClick="{{cancel}}">Abbrechen</button></sc-if>
+</form>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"$preview":{"width":1440,"height":1010}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const C = [['Einkäufe', '', 29], ['Freizeit', '', 7], ['Gehalt', '', 4], ['Gesundheit', '', 5], ['Lebensmittel', '', 48], ['Mobilität', '', 4], ['Bahn und Bus', 'Mobilität', 9], ['Laden', 'Mobilität', 11], ['Reisen', '', 2], ['Restaurants', '', 21], ['Versicherungen', '', 12], ['Wohnen', '', 5], ['Miete', 'Wohnen', 4], ['Strom', 'Wohnen', 4]].map(([n, p, c], id) => ({ id, n, p, c }));
+    this.state = { C, name: '', parent: '', edit: null };
+  }
+  renderVals() {
+    const s = this.state, clr = { name: '', parent: '', edit: null };
+    const tops = s.C.filter((c) => !c.p).sort((a, b) => a.n.localeCompare(b.n, 'de'));
+    const list = tops.flatMap((t) => [t, ...s.C.filter((c) => c.p === t.n)]);
+    return {
+      root: 'fm ' + (this.props.theme ?? 'hell'),
+      tops: tops.map((t) => t.n).filter((n) => n !== s.edit),
+      name: s.name, parent: s.parent, editing: s.edit !== null,
+      title: s.edit === null ? 'Kategorie anlegen' : s.edit + ' bearbeiten',
+      cta: s.edit === null ? 'Kategorie anlegen' : 'Änderungen speichern',
+      setName: (e) => this.setState({ name: e.target.value }), setParent: (e) => this.setState({ parent: e.target.value }),
+      cancel: () => this.setState(clr),
+      save: (e) => {
+        e.preventDefault(); const n = s.name.trim(); if (!n) return;
+        this.setState({ ...clr, C: s.edit === null ? [...s.C, { id: Date.now(), n, p: s.parent, c: 0 }] : s.C.map((c) => c.n === s.edit ? { ...c, n, p: s.parent } : c.p === s.edit ? { ...c, p: n } : c) });
+      },
+      rows: list.map((c) => ({
+        n: c.n, c: c.c + (c.p ? 0 : s.C.filter((x) => x.p === c.n).reduce((t, x) => t + x.c, 0)),
+        pad: c.p ? '24px' : '0px', w: c.p ? 400 : 600, ink: c.p ? 'var(--mut)' : 'var(--ink)',
+        eLabel: c.n + ' bearbeiten', dLabel: c.n + ' löschen',
+        edit: () => this.setState({ edit: c.n, name: c.n, parent: c.p }),
+        del: () => this.setState({ C: s.C.filter((x) => x.id !== c.id && x.p !== c.n), ...clr })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

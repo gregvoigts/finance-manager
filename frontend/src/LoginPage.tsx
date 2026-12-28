@@ -2,13 +2,23 @@ import { Alert, Button, Container, Paper, PasswordInput, Stack, Text, TextInput,
 import { useState, type FormEvent } from 'react'
 import { api } from './api'
 
-/** Logs the user in or, while no user exists, sets up the admin. */
+/**
+ * Logs the user in or, while no user exists, sets up the admin.
+ *
+ * @param props - Whether to set up the admin, and what to do after the login.
+ * @returns The page with the form.
+ */
 export function LoginPage({ setup, onLogin }: { setup: boolean; onLogin: () => Promise<void> }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
 
+  /**
+   * Sends the name and password, or shows why they were rejected.
+   *
+   * @param event - The form's submit event.
+   */
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
@@ -29,7 +39,7 @@ export function LoginPage({ setup, onLogin }: { setup: boolean; onLogin: () => P
       </Title>
       <Paper component="form" onSubmit={submit} withBorder p="lg">
         <Stack>
-          <Title order={2} size="h3">
+          <Title order={2}>
             {setup ? 'Einrichtung' : 'Anmeldung'}
           </Title>
           {setup && <Text>Lege deinen Namen und dein Passwort fest.</Text>}

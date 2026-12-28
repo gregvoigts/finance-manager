@@ -1,3 +1,7 @@
+## Code guidelines
+
+Before writing, changing or reviewing any C# or TypeScript/React code, read `docs/agents/code-guidelines.md`: complete documentation comments on every class and method, Microsoft's C# conventions, the Rules of React, and when `useEffect` is right.
+
 ## Agent skills
 
 ### Issue tracker

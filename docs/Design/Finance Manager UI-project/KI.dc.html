@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>KI-Einstellungen</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="KI" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 32px">
+<h1>KI-Einstellungen</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 40px 64px; align-items: flex-start">
+
+<form onSubmit="{{save}}" style="flex: 1 1 380px; max-width: 540px; display: flex; flex-direction: column; gap: 24px">
+<div>
+<label class="l" for="ad">Adresse</label>
+<input id="ad" class="inp" required="" value="{{url}}" onChange="{{setUrl}}" aria-describedby="adh">
+<p id="adh" class="mut" style="font-size: 14px; margin-top: 6px; overflow-wrap: anywhere">Zum Beispiel http://host.docker.internal:11434/v1 für Ollama auf demselben Rechner</p>
+</div>
+<div>
+<label class="l" for="mo">Modell</label>
+<input id="mo" class="inp" required="" value="{{model}}" onChange="{{setModel}}" aria-describedby="moh">
+<p id="moh" class="mut" style="font-size: 14px; margin-top: 6px">Genau wie im KI-Dienst angezeigt</p>
+</div>
+<div>
+<label class="l" for="ke">API-Schlüssel (optional)</label>
+<div style="display: flex; gap: 8px"><input id="ke" class="inp" type="{{keyType}}" autocomplete="off" aria-describedby="keh"><button type="button" class="btn" onClick="{{toggleKey}}">{{keyBtn}}</button></div>
+<p id="keh" class="mut" style="font-size: 14px; margin-top: 6px">Kein Schlüssel gespeichert. Lokale Dienste brauchen meist keinen.</p>
+</div>
+<div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><label class="l" for="sw">Schwelle für unsichere Zuordnungen</label><strong style="font-size: 19px">{{thr}} %</strong></div>
+<input id="sw" type="range" min="0" max="100" step="5" value="{{thr}}" onChange="{{setThr}}" style="width: 100%; height: 44px; margin: 0">
+<p class="mut" style="font-size: 14px">Ist sich die KI zu weniger als {{thr}} % sicher, landet der Umsatz bei den unsicheren.</p>
+</div>
+<div style="display: flex; align-items: center; gap: 16px"><button type="submit" class="btn p">Einstellungen speichern</button><span aria-live="polite" style="font-weight: 600">{{msg}}</span></div>
+</form>
+
+<aside aria-label="Datenschutz" style="flex: 1 1 320px; max-width: 460px; display: flex; flex-direction: column; gap: 24px">
+<sc-if value="{{local}}" hint-placeholder-val="{{ true }}">
+<div style="padding: 20px 24px; border-radius: 14px; background: var(--ok-bg); color: var(--ok-ink)"><h2>Deine Daten bleiben im Heimnetz</h2><p style="margin-top: 4px">Die eingetragene Adresse ist lokal.</p></div>
+</sc-if>
+<sc-if value="{{cloud}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 20px 24px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-ink)"><h2>Deine Umsatzdaten verlassen das Heimnetz</h2><p style="margin-top: 4px">Diese Adresse ist nicht lokal. Mit einem lokalen Modell, etwa in LM Studio oder Ollama, bleiben die Daten bei dir.</p></div>
+</sc-if>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<h2>Das sendet die App nach jedem Import</h2>
+<table class="t">
+<tbody>
+<tr><th scope="row" style="width: 44%; font-weight: 600; vertical-align: top">Umsätze ohne Kategorie</th><td style="width: 56%">Gegenüber, Verwendungszweck und Betrag</td></tr>
+<tr><th scope="row" style="font-weight: 600; vertical-align: top">Deine Kategorien</th><td>Alle Namen</td></tr>
+<tr><th scope="row" style="font-weight: 600; vertical-align: top">Deine Zuordnungen</th><td>Als Beispiele, nur Gegenüber und Kategorie</td></tr>
+</tbody>
+</table>
+</div>
+</aside>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { url: 'http://192.168.0.20:1234/v1', model: 'qwen4-35b-a3b', thr: 70, show: false, msg: '' }; }
+  renderVals() {
+    const s = this.state;
+    const host = (s.url.replace(/^\w+:\/\//, '').split(/[/:]/)[0] || '').toLowerCase();
+    const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal$)/.test(host) || /\.(local|lan|fritz\.box|internal)$/.test(host) || (host !== '' && !host.includes('.'));
+    const set = (k) => (e) => this.setState({ [k]: e.target.value, msg: '' });
+    return {
+      root: 'fm ' + (this.props.theme ?? 'hell'),
+      url: s.url, model: s.model, thr: s.thr, msg: s.msg,
+      setUrl: set('url'), setModel: set('model'), setThr: set('thr'),
+      keyType: s.show ? 'text' : 'password', keyBtn: s.show ? 'Verbergen' : 'Anzeigen', toggleKey: () => this.setState({ show: !s.show }),
+      local, cloud: !local && host !== '',
+      save: (e) => { e.preventDefault(); this.setState({ msg: 'Einstellungen gespeichert' }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

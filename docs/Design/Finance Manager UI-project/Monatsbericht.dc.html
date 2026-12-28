@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Monatsbericht</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="Monatsbericht" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 36px">
+
+<header style="display: flex; flex-wrap: wrap; gap: 20px 32px; justify-content: space-between; align-items: center">
+<h1>Monatsbericht</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center">
+<label style="display: flex; align-items: center; gap: 10px; min-height: 44px"><input type="checkbox" checked="{{k1}}" onChange="{{t1}}">Girokonto</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 44px"><input type="checkbox" checked="{{k2}}" onChange="{{t2}}">Tagesgeld</label>
+<select class="inp" aria-label="Jahr" style="width: 110px"><option>2026</option></select>
+</div>
+</header>
+
+<section aria-labelledby="vgl" style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center">
+<h2 id="vgl">{{head}}</h2>
+<div style="display: flex; gap: 20px">
+<span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 4px; background: var(--in)"></span>Einnahmen</span>
+<span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 4px; background: var(--out)"></span>Ausgaben</span>
+</div>
+</div>
+<div class="scroll">
+<div style="min-width: 720px; display: flex; gap: 12px; padding-top: 10px">
+<div class="mut" aria-hidden="true" style="flex: 0 0 62px; height: 240px; display: flex; flex-direction: column; justify-content: space-between; font-size: 13px; line-height: 0; text-align: right"><span>4.500 €</span><span>3.000 €</span><span>1.500 €</span><span>0 €</span></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; height: 240px">
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between"><div style="height: 1px; background: var(--line)"></div><div style="height: 1px; background: var(--line)"></div><div style="height: 1px; background: var(--line)"></div><div style="height: 1px; background: var(--edge)"></div></div>
+<div style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr))">
+<sc-for list="{{months}}" as="m" hint-placeholder-count="12">
+<div tabindex="{{m.tab}}" role="img" aria-label="{{m.aria}}" onMouseEnter="{{m.enter}}" onMouseLeave="{{leave}}" onFocus="{{m.enter}}" onBlur="{{leave}}" style="display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-radius: 6px 6px 0 0; background: {{m.bg}}">
+<div style="width: 24px; height: {{m.ih}}; border-radius: 4px 4px 0 0; background: var(--in)"></div>
+<div style="width: 24px; height: {{m.oh}}; border-radius: 4px 4px 0 0; background: var(--out)"></div>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); text-align: center">
+<sc-for list="{{months}}" as="m" hint-placeholder-count="12"><div style="color: {{m.ink}}; font-weight: {{m.w}}">{{m.n}}</div></sc-for>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="kat" style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center">
+<h2 id="kat">Nach Kategorien</h2>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 44px"><input type="checkbox" checked="{{all}}" onChange="{{tAll}}">Monate ohne Umsätze zeigen</label>
+</div>
+<div class="scroll">
+<table class="t" style="min-width: {{tw}}">
+<thead><tr><th scope="col">Kategorie</th><sc-for list="{{cols}}" as="c" hint-placeholder-count="4"><th scope="col" class="n">{{c}}</th></sc-for><th scope="col" class="n">Gesamt</th></tr></thead>
+<tbody>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="13">
+<tr><th scope="row" class="{{r.c1}}">{{r.n}}</th><sc-for list="{{r.v}}" as="v" hint-placeholder-count="4"><td class="{{r.c2}}">{{v}}</td></sc-for><td class="{{r.c2}}" style="font-weight: 650">{{r.sum}}</td></tr>
+</sc-for>
+</tbody>
+<tfoot><tr><th scope="row">Übrig</th><sc-for list="{{saldo}}" as="v" hint-placeholder-count="4"><td class="n">{{v}}</td></sc-for><td class="n">{{saldoSum}}</td></tr></tfoot>
+</table>
+</div>
+<p class="mut" style="font-size: 14px; max-width: 78ch">Ausgaben sind negativ. Erstattungen mindern die Ausgaben ihrer Kategorie. Überwiegen in einem Monat die Eingänge einer Kategorie samt Unterkategorien, zählt der Überschuss als Einnahme. Umbuchungen zählen nicht.</p>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { h: null, all: false, k1: true, k2: true }; }
+  renderVals() {
+    const s = this.state, on = s.k1 ? 1 : 0;
+    const N = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+    const D = [['Wohnen', 1148.9, 1085, 1085, 1085], ['Lebensmittel', 412.36, 438.12, 396.75, 287.54], ['Einkäufe', 186.4, 94.99, 342.18, 268.73], ['Versicherungen', 164.72, 164.72, 164.72, 164.72], ['Mobilität', 142.1, 128.64, 155.3, 98.45], ['Restaurants', 118.2, 96.5, 134.8, 87.3], ['Reisen', 0, 389, 0, 0], ['Freizeit', 58, 74.9, 42.5, 63.9], ['Gesundheit', 24.95, 0, 61.2, 18.4], ['Ohne Kategorie', 0, 0, 0, 24.9]];
+    const pad = (a) => [0, 0, 0, 0, 0, 0, 0, 0, ...a].map((x) => x * on);
+    const E = D.map(([n, ...a]) => [n, pad(a.map((x) => -x))]);
+    const inc = pad([2940, 2940, 4410, 2940]);
+    const out = N.map((_, i) => E.reduce((t, r) => t + r[1][i], 0));
+    const f = (x) => Math.abs(x) < 0.005 ? '–' : (x < 0 ? '−' : '') + Math.abs(x).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+    const sum = (a) => a.reduce((t, x) => t + x, 0);
+    const show = N.map((_, i) => i).filter((i) => s.all || i > 7);
+    const row = (n, a, st) => ({ n, v: show.map((i) => f(a[i])), sum: f(sum(a)), c1: st ? 's' : '', c2: st ? 'n s' : 'n' });
+    const sal = inc.map((x, i) => x + out[i]);
+    const h = s.h;
+    return {
+      root: 'fm ' + (this.props.theme ?? 'hell'),
+      k1: s.k1, k2: s.k2, t1: (e) => this.setState({ k1: e.target.checked }), t2: (e) => this.setState({ k2: e.target.checked }),
+      all: s.all, tAll: (e) => this.setState({ all: e.target.checked }), tw: s.all ? '1560px' : '720px',
+      head: h === null ? 'Einnahmen und Ausgaben' : N[h] + ': ' + f(inc[h]) + ' eingenommen, ' + f(-out[h]) + ' ausgegeben',
+      leave: () => this.setState({ h: null }),
+      months: N.map((n, i) => ({ n, tab: i > 7 ? 0 : -1, aria: n + ': Einnahmen ' + f(inc[i]) + ', Ausgaben ' + f(-out[i]), ih: inc[i] / 4500 * 240 + 'px', oh: -out[i] / 4500 * 240 + 'px', bg: h === i ? 'var(--sunk)' : 'transparent', ink: i > 7 ? 'var(--ink)' : 'var(--mut)', w: i > 7 ? 600 : 400, enter: () => i > 7 && this.setState({ h: i }) })),
+      cols: show.map((i) => N[i]),
+      rows: [row('Gehalt', inc), row('Einnahmen', inc, 1), ...E.map(([n, a]) => row(n, a)), row('Ausgaben', out, 1)],
+      saldo: show.map((i) => f(sal[i])), saldoSum: f(sum(sal))
+    };
+  }
+}
+</script>
+</body>
+</html>
