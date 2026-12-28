@@ -541,7 +541,7 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
  * Shows an IBAN with a button that copies it without spaces.
  *
  * @param props - The IBAN without spaces and the button's accessible name, which tells several IBANs apart.
- * @returns The IBAN and the button, which says whether copying worked.
+ * @returns The IBAN, the button and, after a click, whether copying worked.
  */
 function CopyableIban({ iban, label = 'IBAN kopieren' }: { iban: string; label?: string }) {
   const [copied, setCopied] = useState<boolean>()
@@ -559,9 +559,13 @@ function CopyableIban({ iban, label = 'IBAN kopieren' }: { iban: string; label?:
   return (
     <Group gap="0 12px">
       <span>{formatIban(iban)}</span>
-      <Button variant="subtle" px={0} my={-11} aria-label={copied === undefined ? label : undefined} onClick={copy}>
-        {copied === undefined ? 'Kopieren' : copied ? 'Kopiert' : 'Kopieren nicht möglich'}
+      <Button variant="subtle" px={0} my={-11} aria-label={label} onClick={copy}>
+        Kopieren
       </Button>
+      {/* Always rendered, because screen readers announce only changes of an existing status. */}
+      <Text span c="dimmed" role="status">
+        {copied !== undefined && (copied ? 'Kopiert' : 'Kopieren nicht möglich')}
+      </Text>
     </Group>
   )
 }

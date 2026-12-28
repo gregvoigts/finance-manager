@@ -713,6 +713,88 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(id, ids["nah"]);
     }
 
+    /// <summary>
+    /// A half-known transfer remembers an IBAN that has since moved to an account outside the transfer, or to the
+    /// statement's own account. A row that names it is not the other side of that transfer.
+    /// </summary>
+    /// <param name="newOwner">The account that the IBAN moves to.</param>
+    /// <param name="transfers">How many new transfers the row creates. Without one, it is a transaction.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData("Depot", 1)]
+    [InlineData("Sparen", 0)]
+    public async Task Remembered_iban_that_moved_does_not_complete_the_transfer(string newOwner, int transfers)
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Giro", Withdrawals);
+        await AddIbanAsync(client, "Giro", Iban);
+        await CreateAccountAsync(client, "Sparen", Savings);
+        await CreateAccountAsync(client, "Depot", null);
+        await ImportAsync(client, Giro(ToSavings("10.12.26", "Sparrate")));
+        await RemoveIbanAsync(client, "Giro", Withdrawals);
+        await AddIbanAsync(client, newOwner, Withdrawals);
+
+        Summary summary = await ImportAsync(
+            client, Sparen(Row("11.12.26", Booked, "E", "E", "anderes", "Eingang", "100", iban: Withdrawals)));
+
+        Assert.Equal((1 - transfers, 0, 0, 0, transfers, 0), summary.Counts);
+        Dictionary<string, Entry> entries =
+            (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose);
+        Assert.Equal(2, entries.Count);
+        Assert.True(entries["Sparrate"].HalfKnown);
+        Assert.Equal(transfers == 0 ? null : newOwner, entries["anderes"].TransferAccountName);
+
+        // The real other side still completes the transfer.
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(FromGiro("12.12.26")))).Counts);
+    }
+
+    /// <summary>
+    /// A transfer that became complete when the IBAN was added stays one when the IBAN is removed, and later imports
+    /// still know both rows.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Removing_an_iban_keeps_the_transfer_that_adding_it_completed()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        byte[] giro = Giro(FromWithdrawals("10.12.26"));
+        byte[] savings = Sparen(ToGiro("11.12.26"));
+        await ImportAsync(client, giro);
+        await ImportAsync(client, savings);
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+        int id = Assert.Single(await ListAsync(client)).Id;
+
+        await RemoveIbanAsync(client, "Sparen", Withdrawals);
+
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
+        Entry entry = Assert.Single(await ListAsync(client));
+        Assert.Equal((id, false), (entry.Id, entry.HalfKnown));
+        Assert.Equal(("Sparen", "Giro"), (entry.SenderName, entry.RecipientName));
+        Assert.Equal([100, -100], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
+    }
+
+    /// <summary>
+    /// While an IBAN is missing, the other statement creates a transfer of its own. Adding the IBAN again merges it
+    /// with the transaction.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_a_removed_iban_again_merges_what_was_imported_in_between()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+        await ImportAsync(client, Giro(FromWithdrawals("10.12.26")));
+        await RemoveIbanAsync(client, "Sparen", Withdrawals);
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(ToGiro("11.12.26")))).Counts);
+        Assert.Equal(2, (await ListAsync(client)).Length);
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Assert.False(Assert.Single(await ListAsync(client)).HalfKnown);
+        Assert.Equal([100, -100], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
+    }
+
     [Fact]
     public async Task List_finds_a_transfer_through_either_side_and_shows_it_once()
     {

@@ -50,15 +50,15 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
     /// has shown, or a transaction left over from one whose other account was deleted. The nearest date wins.
     /// </summary>
     /// <remarks>
-    /// The row may name any IBAN of the other account. The IBAN remembered on the unknown side also counts, because it
-    /// need not belong to an account: the user may have merged the transfer, or deleted the other account.
+    /// The row may name any IBAN of the other account. If the IBAN belongs to no account, the one remembered on the
+    /// unknown side counts: the user may have merged the transfer, or deleted the other account.
     /// </remarks>
-    /// <param name="otherAccounts">The user's other accounts by each of their IBANs.</param>
-    public void MatchTransfers(IReadOnlyDictionary<string, Account> otherAccounts) => MatchSimilar(
+    /// <param name="accounts">All accounts of the user, including the statement's own, by each of their IBANs.</param>
+    public void MatchTransfers(IReadOnlyDictionary<string, Account> accounts) => MatchSimilar(
         Sides.Where(side => side.Original is null),
-        (row, side) => row.CounterpartyIban == side.CounterpartyIban
-            || (otherAccounts.TryGetValue(row.CounterpartyIban, out Account? other)
-                && side.Movement.Sides.Exists(either => either.AccountId == other.Id)),
+        (row, side) => accounts.TryGetValue(row.CounterpartyIban, out Account? owner)
+            ? side.AccountId != owner.Id && side.Movement.Sides.Exists(either => either.AccountId == owner.Id)
+            : row.CounterpartyIban == side.CounterpartyIban,
         MaxTransferDays,
         preferSameName: false);
 

@@ -141,6 +141,30 @@ public class TransactionDetailsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["10.12.26", "12.12.26"], details.Sides.Select(side => side.Original![0]));
     }
 
+    /// <summary>Each side lists all IBANs of its account in the order they were added, not sorted.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Several_ibans_of_an_account_are_returned_in_the_order_they_were_added()
+    {
+        string[] added = ["DE44500105175407324931", "DE12500105170648489890", "DE89370400440532013000"];
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Sparen", Savings);
+        Overview overview = (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!;
+        int accountId = Assert.Single(overview.Accounts).Id;
+        foreach (string iban in added)
+        {
+            (await PostIbanAsync(client, accountId, iban)).EnsureSuccessStatusCode();
+        }
+
+        await CreateAccountAsync(client, "Giro", Iban);
+        await ImportAsync(client, CreateFor(Savings, "20.12.2026", "0", FromGiro));
+        int id = await GetOnlyIdAsync(client);
+
+        Details details = (await client.GetFromJsonAsync<Details>($"/api/transactions/{id}", _cancellationToken))!;
+
+        Assert.Equal([[Iban], [Savings, .. added]], details.Sides.Select(side => side.AccountIbans));
+    }
+
     /// <summary>
     /// The sender comes first even if only the recipient's statement is known. It has no statement row, and its dates
     /// are those of the recipient.

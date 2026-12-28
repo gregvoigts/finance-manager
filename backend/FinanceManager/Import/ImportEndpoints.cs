@@ -145,12 +145,12 @@ public static class ImportEndpoints
             account.NewestStatementDate = statement.BalanceDate;
         }
 
-        Dictionary<string, Account> otherAccounts = await db.Accounts
-            .Where(other => other.UserId == account.UserId && other.Id != account.Id)
-            .SelectMany(other => other.Ibans, (other, iban) => new { Account = other, iban.Iban })
-            .ToDictionaryAsync(other => other.Iban, other => other.Account, cancellationToken);
+        Dictionary<string, Account> accounts = await db.Accounts
+            .Where(owner => owner.UserId == account.UserId)
+            .SelectMany(owner => owner.Ibans, (owner, iban) => new { Account = owner, iban.Iban })
+            .ToDictionaryAsync(owner => owner.Iban, owner => owner.Account, cancellationToken);
         int earlierMatches = matcher.Matches.Count;
-        matcher.MatchTransfers(otherAccounts);
+        matcher.MatchTransfers(accounts);
         // Deleting the other account leaves a transaction that this account's statements have not shown yet.
         int completedTransfers = matcher.Matches.Skip(earlierMatches).Count(match => OtherSide(match.Side) is not null);
 
@@ -175,7 +175,7 @@ public static class ImportEndpoints
             }
         }
 
-        (int newTransactions, int newTransfers) = AddNew(db, account, matcher.Rows, otherAccounts);
+        (int newTransactions, int newTransfers) = AddNew(db, account, matcher.Rows, accounts);
         await db.SaveChangesAsync(cancellationToken);
         ILookup<int, BalanceGap> gaps = await BalanceGap.FindAsync(
             db.Accounts.Where(known => known.Id == account.Id && known.UserId == account.UserId), cancellationToken);
@@ -201,10 +201,10 @@ public static class ImportEndpoints
     /// <param name="db">The database.</param>
     /// <param name="account">The statement's account with its IBANs.</param>
     /// <param name="rows">The rows to add.</param>
-    /// <param name="otherAccounts">The user's other accounts by each of their IBANs.</param>
+    /// <param name="accounts">All accounts of the user by each of their IBANs.</param>
     /// <returns>The number of new transactions and of new transfers.</returns>
     private static (int Transactions, int Transfers) AddNew(
-        AppDbContext db, Account account, List<StatementRow> rows, Dictionary<string, Account> otherAccounts)
+        AppDbContext db, Account account, List<StatementRow> rows, Dictionary<string, Account> accounts)
     {
         var transfers = 0;
         foreach (StatementRow row in rows)
@@ -212,7 +212,7 @@ public static class ImportEndpoints
             var side = new MovementSide { Account = account, Counterparty = "", CounterpartyIban = "", Purpose = "" };
             Copy(db, row, side);
             var movement = new Movement { Sides = { side } };
-            if (otherAccounts.TryGetValue(row.CounterpartyIban, out Account? other))
+            if (accounts.TryGetValue(row.CounterpartyIban, out Account? other) && other.Id != account.Id)
             {
                 movement.Sides.Add(MovementSide.CreateUnknown(other, side));
                 transfers++;

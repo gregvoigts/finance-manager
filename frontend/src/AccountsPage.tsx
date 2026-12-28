@@ -189,7 +189,7 @@ function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
   const shownError = error ?? loadError
 
   /**
-   * Makes a change and loads the accounts again, or shows why that failed.
+   * Makes a change and loads the accounts again. If the change failed, it also shows why.
    *
    * @param change - Sends the change to the backend. Rejects with a message for the user.
    */
@@ -200,13 +200,13 @@ function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
     setError(undefined)
     try {
       await change()
-      await onChanged()
     } catch (e) {
       setError((e as Error).message)
-    } finally {
-      setBusy(false)
-      setRemoving(undefined)
     }
+    // Also after a failure, which can mean that the list is outdated.
+    await onChanged()
+    setBusy(false)
+    setRemoving(undefined)
   }
 
   /**
