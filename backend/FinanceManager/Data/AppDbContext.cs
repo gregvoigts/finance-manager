@@ -24,7 +24,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     /// <summary>
     /// Begins a transaction that waits for the user's other ones begun here, so that these run one at a time: imports,
-    /// merges, creating and deleting accounts, reporting balances, and all changes to categories and categorizations.
+    /// merges, creating and deleting accounts, adding IBANs, reporting balances, and all changes to categories and
+    /// categorizations.
     /// </summary>
     public async Task<IDbContextTransaction> BeginExclusiveAsync(int userId, CancellationToken cancellationToken)
     {

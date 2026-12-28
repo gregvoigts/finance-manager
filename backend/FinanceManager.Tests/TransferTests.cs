@@ -12,6 +12,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     private const string Pending = "Vorgemerkt";
     private const string Booked = "Gebucht";
     private const string Savings = "DE75512108001245126199";
+    private const string SecondGiro = "DE02100100100006820101";
+    private const string Withdrawals = "DE12500105170648489890";
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
@@ -320,6 +322,130 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
             Assert.Equal("Sparen", (await ListAsync(client)).Single().TransferAccountName);
         }
+    }
+
+    /// <summary>
+    /// Adding an IBAN converts the transactions of the user's other accounts that name it, whoever categorized them,
+    /// but not those of the account itself or of another user.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Adding_an_iban_converts_the_transactions_of_other_accounts_that_name_it()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        byte[] giro = Giro(
+            ToSavings("08.12.26", "schon erkannt"),
+            FromWithdrawals("10.12.26", "Entnahme"),
+            FromWithdrawals("14.12.26", "bald", Pending),
+            Out("10.12.26", "Kino", "-9", "Kino"));
+        byte[] savings = Sparen(Row("12.12.26", Booked, "E", "E", "eigene", "Ausgang", "-7", iban: Withdrawals));
+        Assert.Equal((3, 0, 0, 0, 1, 0), (await ImportAsync(client, giro)).Counts);
+        Assert.Equal((1, 0, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
+        int category = await CreateCategoryAsync(client, "Sonstiges");
+        await CategorizeAsync(client, "Entnahme", category);
+        await CategorizeAsync(client, "Kino", category);
+        HttpClient stranger = await CreateAccountsAsync();
+        await ImportAsync(stranger, giro);
+
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+
+        Dictionary<string, Entry> entries = (await ListAsync(client)).ToDictionary(entry => entry.Purpose);
+        Assert.Equal(5, entries.Count);
+        Assert.Equal(("Sparen", "Giro"), (entries["Entnahme"].SenderName, entries["Entnahme"].RecipientName));
+        Assert.Equal(("Sparen", "Giro"), (entries["bald"].SenderName, entries["bald"].RecipientName));
+        Assert.Null(entries["Kino"].TransferAccountName);
+        Assert.Null(entries["eigene"].TransferAccountName);
+        Assert.Equal(["Kino"], (await ListAsync(client, $"?categoryId={category}")).Select(entry => entry.Purpose));
+        // Giro: -100 + 100 - 9, then +100. Sparen: +100 - 100 - 7, then -100.
+        Assert.Equal(
+            [("Giro", -9, 91), ("Sparen", -7, -107)],
+            (await GetOverviewAsync(client)).Accounts
+                .Select(account => (account.Name, account.Balance, account.ProjectedBalance)));
+        Assert.Equal(3, (await ListAsync(stranger)).Count(entry => entry.TransferAccountName is null));
+
+        // The converted transfers behave like imported ones.
+        Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(ToGiro("11.12.26")))).Counts);
+        Assert.Equal((0, 4, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
+        Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
+        Assert.Equal(5, (await ListAsync(client)).Length);
+    }
+
+    /// <summary>Whichever comes first, the import or the new IBAN, the row ends up as a transfer.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Iban_added_during_an_import_misses_no_transaction()
+    {
+        // Repeated, because the outcome depends on which request comes first.
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            HttpClient client = await CreateAccountsAsync();
+
+            await Task.WhenAll(
+                ImportAsync(client, Giro(FromWithdrawals("10.12.26"))),
+                AddIbanAsync(client, "Sparen", Withdrawals));
+
+            Assert.Equal("Sparen", (await SideAsync(client, "Giro")).TransferAccountName);
+        }
+    }
+
+    /// <summary>
+    /// If deposits and withdrawals name different IBANs of both accounts, the order of the imports does not matter.
+    /// </summary>
+    /// <param name="giroFirst">Whether the statement of "Giro" is imported first.</param>
+    /// <param name="heading">The IBAN of "Sparen" that its statement names as its own.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData(true, Savings)]
+    [InlineData(true, Withdrawals)]
+    [InlineData(false, Savings)]
+    [InlineData(false, Withdrawals)]
+    public async Task Sides_that_name_different_ibans_of_an_account_become_one_transfer(bool giroFirst, string heading)
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await AddIbanAsync(client, "Sparen", Withdrawals);
+        await AddIbanAsync(client, "Giro", SecondGiro);
+        byte[] giro = Giro(ToSavings("10.12.26", "Einzahlung"), FromWithdrawals("15.12.26", "Entnahme"));
+        byte[] savings = CreateForPeriod("01.12.2026 - 31.12.2026", heading, "01.12.2026", "0",
+            FromGiro("11.12.26", "zu Einzahlung"), ToGiro("14.12.26", "zu Entnahme", SecondGiro));
+        byte[][] files = giroFirst ? [giro, savings] : [savings, giro];
+
+        Assert.Equal((0, 0, 0, 0, 2, 0), (await ImportAsync(client, files[0])).Counts);
+        Assert.Equal((0, 0, 0, 0, 2, 0), (await ImportAsync(client, files[1])).Counts);
+        Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, files[0])).Counts);
+        Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, files[1])).Counts);
+
+        Entry[] entries = await ListAsync(client);
+        Assert.Equal(2, entries.Length);
+        Assert.All(entries, entry => Assert.False(entry.HalfKnown));
+        Assert.Equal(
+            ["Entnahme", "Einzahlung"], (await SidesAsync(client, "Giro")).Select(entry => entry.Purpose));
+        Assert.Equal(
+            ["zu Entnahme", "zu Einzahlung"], (await SidesAsync(client, "Sparen")).Select(entry => entry.Purpose));
+        Assert.Equal([0m, 0m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
+    }
+
+    /// <summary>
+    /// The nearest date decides, not whether a row names the IBAN that the half-known transfer remembers.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Nearest_transfer_is_completed_whichever_iban_the_row_names()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        await AddIbanAsync(client, "Giro", SecondGiro);
+        await ImportAsync(client, Giro(ToSavings("10.12.26")));
+        int id = (await ListAsync(client)).Single().Id;
+
+        // Only the first row names the IBAN that the transfer remembers.
+        Summary summary = await ImportAsync(client, Sparen(
+            FromGiro("13.12.26", "fern"),
+            Row("11.12.26", Booked, "E", "E", "nah", "Eingang", "100", iban: SecondGiro)));
+
+        Assert.Equal((0, 0, 0, 0, 2, 0), summary.Counts);
+        Dictionary<string, int> ids =
+            (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Assert.Equal(2, ids.Count);
+        Assert.Equal(id, ids["nah"]);
     }
 
     [Fact]
@@ -887,6 +1013,22 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     private static string FromGiro(string date, string purpose = "Sparen", string status = Booked, string amount = "100") =>
         Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Eingang", amount, iban: Iban);
 
+    /// <summary>Builds a row of Giro's statement for money that comes from the second IBAN of "Sparen".</summary>
+    /// <param name="date">The booking and value date.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="status">Whether the row is pending or booked.</param>
+    /// <returns>The row, with an amount of 100.</returns>
+    private static string FromWithdrawals(string date, string purpose = "Entnahme", string status = Booked) =>
+        Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Eingang", "100", iban: Withdrawals);
+
+    /// <summary>Builds a row of a statement of "Sparen" for money that goes to "Giro".</summary>
+    /// <param name="date">The booking and value date.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="iban">The IBAN of "Giro" that the row names.</param>
+    /// <returns>The booked row, with an amount of -100.</returns>
+    private static string ToGiro(string date, string purpose = "Ausgang", string iban = Iban) =>
+        Row(date, Booked, "Erika Beispiel", "Erika Beispiel", purpose, "Ausgang", "-100", iban: iban);
+
     /// <summary>The balance of 0 is older than the rows, so that all of them change the account's balance.</summary>
     private static byte[] Giro(params string[] rows) =>
         CreateForPeriod("01.12.2026 - 31.12.2026", Iban, "01.12.2026", "0", rows);
@@ -911,6 +1053,14 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<int> GetIdAsync(HttpClient client, string accountName) =>
         (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == accountName).Id;
+
+    /// <summary>Adds an IBAN to an account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <param name="iban">The IBAN.</param>
+    /// <returns>A task that fails if the IBAN is refused.</returns>
+    private async Task AddIbanAsync(HttpClient client, string accountName, string iban) =>
+        (await PostIbanAsync(client, await GetIdAsync(client, accountName), iban)).EnsureSuccessStatusCode();
 
     private async Task<Deletion> GetDeletionAsync(HttpClient client, string accountName) =>
         (await client.GetFromJsonAsync<Deletion>(

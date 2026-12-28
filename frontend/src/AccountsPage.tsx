@@ -1,5 +1,5 @@
-import { Alert, Button, Flex, Group, Loader, Modal, NumberInput, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, Button, Flex, Group, List, Loader, Modal, NumberInput, Stack, Text, TextInput, Title } from '@mantine/core'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatDate, formatIban, formatMoney, useOverview, type Account } from './accounts'
 import { api } from './api'
 import { BalanceGapWarning } from './BalanceGapWarning'
@@ -9,7 +9,7 @@ type Action = { kind: 'create' } | { kind: 'rename' | 'balance'; account: Accoun
 
 /**
  * Lists the accounts with their IBANs and their newest reported balance. The user can create, rename and
- * delete them and report balances.
+ * delete them, add IBANs and report balances.
  *
  * @returns The page.
  */
@@ -17,6 +17,9 @@ export function AccountsPage() {
   const { overview, error, reload } = useOverview()
   const [action, setAction] = useState<Action>()
   const [deleting, setDeleting] = useState<Account>()
+  const [managedId, setManagedId] = useState<number>()
+  // Looked up in the overview, so that the dialog shows the new state after a change.
+  const managed = overview?.accounts.find((account) => account.id === managedId)
   const closeAction = () => setAction(undefined)
 
   return (
@@ -73,6 +76,9 @@ export function AccountsPage() {
                 <Button variant="subtle" onClick={() => setAction({ kind: 'rename', account })}>
                   Umbenennen
                 </Button>
+                <Button variant="subtle" onClick={() => setManagedId(account.id)}>
+                  IBANs verwalten
+                </Button>
                 <Button variant="subtle" color="red" onClick={() => setDeleting(account)}>
                   Löschen
                 </Button>
@@ -86,6 +92,16 @@ export function AccountsPage() {
           <AccountForm action={action} onClose={closeAction} onSaved={reload} />
         </Modal>
       )}
+      {/* Always rendered, because a dialog that is rendered open does not return the focus when it closes. */}
+      <Modal
+        opened={managed !== undefined}
+        onClose={() => setManagedId(undefined)}
+        title={managed && `IBANs von „${managed.name}“`}
+        closeButtonProps={{ 'aria-label': 'Schließen' }}
+        transitionProps={{ exitDuration: 0 }}
+      >
+        {managed && <IbanManager account={managed} loadError={error} onChanged={reload} />}
+      </Modal>
       {deleting && <DeleteModal account={deleting} onClose={() => setDeleting(undefined)} onDeleted={reload} />}
     </Stack>
   )
@@ -144,6 +160,87 @@ function DeleteModal({ account, onClose, onDeleted }: { account: Account; onClos
         </Group>
       </Stack>
     </Modal>
+  )
+}
+
+/** Whose IBANs an {@link IbanManager} shows. */
+interface IbanManagerProps {
+  account: Account
+  /** Why the account could not be loaded again after a change. */
+  loadError?: string
+  /** Loads the accounts again. The dialog stays open. */
+  onChanged: () => Promise<void>
+}
+
+/**
+ * Shows the IBANs of an account and adds further ones.
+ *
+ * @param props - The account and what follows.
+ * @returns The content of the dialog.
+ */
+function IbanManager({ account, loadError, onChanged }: IbanManagerProps) {
+  const [iban, setIban] = useState('')
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const shownError = error ?? loadError
+
+  /**
+   * Adds the entered IBAN and empties the field for the next one, or shows why that failed.
+   *
+   * @param event - The form's submit event.
+   */
+  async function add(event: FormEvent) {
+    event.preventDefault()
+    // The button loses the focus while it is disabled.
+    input.current?.focus()
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api(`/accounts/${account.id}/ibans`, 'POST', { iban })
+      setIban('')
+      await onChanged()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Stack>
+      <div aria-live="polite">
+        {account.ibans.length === 0 ? (
+          <Text c="dimmed">Ohne IBAN</Text>
+        ) : (
+          <List listStyleType="none" spacing={8}>
+            {account.ibans.map((known) => (
+              <List.Item key={known}>{formatIban(known)}</List.Item>
+            ))}
+          </List>
+        )}
+      </div>
+      <Flex component="form" onSubmit={add} wrap="wrap" gap={16} align="flex-end">
+        <TextInput
+          ref={input}
+          flex="1 1 240px"
+          label="Weitere IBAN"
+          placeholder="DE00 0000 0000 0000 0000 00"
+          value={iban}
+          onChange={(event) => setIban(event.currentTarget.value)}
+          aria-describedby="iban-hint"
+          required
+          data-autofocus
+        />
+        <Button type="submit" loading={busy}>
+          Hinzufügen
+        </Button>
+        <Text id="iban-hint" size="xs" c="dimmed" w="100%">
+          Vorhandene Umsätze mit dieser IBAN werden zu Umbuchungen und verlieren ihre Kategorie.
+        </Text>
+      </Flex>
+      {shownError && <Alert color="red">{shownError}</Alert>}
+    </Stack>
   )
 }
 
@@ -276,7 +373,7 @@ function AccountForm({ action, onClose, onSaved }: AccountFormProps) {
       {action.kind !== 'rename' && (
         <Text id="account-hint" size="xs" c="dimmed" w="100%">
           {action.kind === 'create'
-            ? 'Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich.'
+            ? 'Ohne IBAN sind für das Konto keine Importe und keine automatischen Umbuchungen möglich. Eine IBAN lässt sich später hinzufügen.'
             : 'Es gilt der Kontostand mit dem neuesten Datum. Ein weiterer für dasselbe Datum ersetzt den bisherigen.'}
         </Text>
       )}

@@ -6,6 +6,8 @@ namespace FinanceManager.Import;
 /// Pairs a statement's rows with movements of its account. Each step considers only the rows and movements that the
 /// steps before it left over, so each of them is used once.
 /// </summary>
+/// <param name="rows">The rows in the order of the file.</param>
+/// <param name="sides">The account's sides of the movements that the rows can match, with all sides loaded.</param>
 public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<MovementSide> sides)
 {
     private const int MaxPendingDays = 10;
@@ -32,10 +34,12 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
 
     /// <summary>
     /// Step 2: the row is a later version of a pending movement, booked or still pending. The same counterparty name
-    /// wins, then the nearest date. Movements after <paramref name="lastDay"/> are ignored.
+    /// wins, then the nearest date.
     /// </summary>
+    /// <param name="lastDay">Movements booked after this day are ignored.</param>
     public void MatchPending(DateOnly lastDay) => MatchSimilar(
         Sides.Where(side => side.Pending && side.Original is not null && side.BookingDate <= lastDay),
+        (row, side) => row.CounterpartyIban == side.CounterpartyIban,
         MaxPendingDays,
         preferSameName: true);
 
@@ -43,16 +47,29 @@ public class StatementMatcher(IEnumerable<StatementRow> rows, IEnumerable<Moveme
     /// Step 3: the row is this account's side of a half-known transfer, which so far only the other account's statement
     /// has shown, or a transaction left over from one whose other account was deleted. The nearest date wins.
     /// </summary>
-    public void MatchTransfers() =>
-        MatchSimilar(Sides.Where(side => side.Original is null), MaxTransferDays, preferSameName: false);
+    /// <remarks>
+    /// The row may name any IBAN of the other account. The IBAN remembered on the unknown side also counts, because it
+    /// need not belong to an account: the user may have merged the transfer, or deleted the other account.
+    /// </remarks>
+    /// <param name="otherAccounts">The user's other accounts by each of their IBANs.</param>
+    public void MatchTransfers(IReadOnlyDictionary<string, Account> otherAccounts) => MatchSimilar(
+        Sides.Where(side => side.Original is null),
+        (row, side) => row.CounterpartyIban == side.CounterpartyIban
+            || (otherAccounts.TryGetValue(row.CounterpartyIban, out Account? other)
+                && side.Movement.Sides.Exists(either => either.AccountId == other.Id)),
+        MaxTransferDays,
+        preferSameName: false);
 
-    private void MatchSimilar(IEnumerable<MovementSide> candidates, int maxDays, bool preferSameName) => Match(Rows
-        .Join(
-            candidates,
-            row => (row.Amount, row.CounterpartyIban),
-            side => (side.Amount, side.CounterpartyIban),
-            (row, side) => (Row: row, Side: side))
-        .Where(pair => DaysApart(pair) <= maxDays)
+    /// <summary>Matches rows with movements of the same amount and a similar date, the nearest first.</summary>
+    /// <param name="candidates">The movements to consider.</param>
+    /// <param name="hasSameCounterparty">Whether the IBANs allow that a row and a movement are the same.</param>
+    /// <param name="maxDays">How many days the booking dates may be apart.</param>
+    /// <param name="preferSameName">Whether an equal counterparty name takes precedence over the date.</param>
+    private void MatchSimilar(
+        IEnumerable<MovementSide> candidates, Func<StatementRow, MovementSide, bool> hasSameCounterparty, int maxDays,
+        bool preferSameName) => Match(Rows
+        .Join(candidates, row => row.Amount, side => side.Amount, (row, side) => (Row: row, Side: side))
+        .Where(pair => DaysApart(pair) <= maxDays && hasSameCounterparty(pair.Row, pair.Side))
         .OrderByDescending(pair => preferSameName && pair.Row.Counterparty == pair.Side.Counterparty)
         .ThenBy(DaysApart));
 

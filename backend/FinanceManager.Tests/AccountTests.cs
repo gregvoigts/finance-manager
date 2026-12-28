@@ -11,6 +11,9 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Iban = "DE02120300000000202051";
 
+    private const string SecondIban = "DE75512108001245126199";
+    private const string ThirdIban = "DE12500105170648489890";
+
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
     /// <summary>An account in the overview.</summary>
@@ -120,6 +123,72 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(HttpStatusCode.BadRequest, (await RenameAsync(client, id, " ")).StatusCode);
 
         Assert.Equal("Haushalt", (await GetOverviewAsync(client)).Accounts.Single().Name);
+    }
+
+    /// <summary>IBANs can be added one after the other to an account without any, in any spelling.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Ibans_can_be_added_to_an_account_with_none_one_or_several()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Tagesgeld", null);
+        int id = (await GetOverviewAsync(client)).Accounts.Single().Id;
+
+        foreach (string typed in new[] { SecondIban, " de02 1203 0000 0000 2020 51 ", ThirdIban.ToLowerInvariant() })
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(client, id, typed)).StatusCode);
+        }
+
+        Assert.Equal([SecondIban, Iban, ThirdIban], (await GetOverviewAsync(client)).Accounts.Single().Ibans);
+    }
+
+    /// <summary>
+    /// An invalid IBAN, one that the user already has, and an account that the user does not have are refused.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Iban_that_cannot_be_added_is_refused_and_changes_nothing()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Girokonto", Iban);
+        await CreateAccountAsync(client, "Tagesgeld", SecondIban);
+        Account[] accounts = (await GetOverviewAsync(client)).Accounts;
+        int id = accounts.Single(account => account.Name == "Tagesgeld").Id;
+
+        foreach (string? invalid in new[] { null, " ", "DE02", Iban + "!" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await PostIbanAsync(client, id, invalid)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PostIbanAsync(client, id, Iban.ToLowerInvariant())).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await PostIbanAsync(client, id, SecondIban)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostIbanAsync(client, int.MaxValue, ThirdIban)).StatusCode);
+        HttpClient other = await app.LogInAsNewUserAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await PostIbanAsync(other, id, ThirdIban)).StatusCode);
+
+        Assert.Equivalent(accounts, (await GetOverviewAsync(client)).Accounts, strict: true);
+        // The IBAN is unique per user, not across users.
+        await CreateAccountAsync(other, "Gemeinschaftskonto", null);
+        int otherId = (await GetOverviewAsync(other)).Accounts.Single().Id;
+        Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(other, otherId, Iban)).StatusCode);
+    }
+
+    /// <summary>Of simultaneous requests that add the same IBAN to different accounts, one succeeds.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Iban_added_many_times_simultaneously_is_added_once()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        await CreateAccountAsync(client, "Girokonto", null);
+        await CreateAccountAsync(client, "Tagesgeld", null);
+        int[] ids = [.. (await GetOverviewAsync(client)).Accounts.Select(account => account.Id)];
+
+        HttpResponseMessage[] responses = await Task.WhenAll(
+            Enumerable.Range(0, 12).Select(i => PostIbanAsync(client, ids[i % 2], Iban)));
+
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.NoContent);
+        Assert.Equal(11, responses.Count(response => response.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal([Iban], (await GetOverviewAsync(client)).Accounts.SelectMany(account => account.Ibans));
     }
 
     /// <summary>Another user's account is neither listed nor changed, as if it did not exist.</summary>

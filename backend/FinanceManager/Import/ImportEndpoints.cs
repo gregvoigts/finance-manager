@@ -94,14 +94,19 @@ public static class ImportEndpoints
         return Results.Ok(summary);
     }
 
-    /// <summary>Matches the rows with the known movements, adds the remaining ones and returns the summary.</summary>
+    /// <summary>Matches the rows with the known movements, adds the remaining ones and saves everything.</summary>
+    /// <param name="db">The database.</param>
+    /// <param name="account">The statement's account with its IBANs.</param>
+    /// <param name="statement">The statement.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>The summary for the user.</returns>
     private static async Task<object> SaveRowsAsync(
         AppDbContext db, Account account, Statement statement, CancellationToken cancellationToken)
     {
         // Equal rows have equal booking dates, so other booked movements cannot match.
-        var first = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Min();
-        var last = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Max();
-        var sides = await db.MovementSides
+        DateOnly first = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Min();
+        DateOnly last = statement.Rows.Select(row => row.BookingDate).DefaultIfEmpty().Max();
+        List<MovementSide> sides = await db.MovementSides
             .Where(side => side.AccountId == account.Id && side.Account.UserId == account.UserId
                 && (side.Pending || side.Original == null || (side.BookingDate >= first && side.BookingDate <= last)))
             .Include(side => side.Movement.Sides).ThenInclude(side => side.Account)
@@ -112,15 +117,15 @@ public static class ImportEndpoints
         var matcher = new StatementMatcher(statement.Rows, sides);
         matcher.MatchKnown();
         // An old statement could bring back movements that have since been booked or dropped.
-        var isOld = statement.BalanceDate < account.NewestStatementDate;
-        var skippedPending = isOld ? matcher.Rows.RemoveAll(row => row.Pending) : 0;
+        bool isOld = statement.BalanceDate < account.NewestStatementDate;
+        int skippedPending = isOld ? matcher.Rows.RemoveAll(row => row.Pending) : 0;
         // Nor can it contain a movement that was announced only after its balance date.
         matcher.MatchPending(isOld ? statement.BalanceDate : DateOnly.MaxValue);
 
         List<MovementSide> FindMissing() => isOld ? [] : matcher.Sides.FindAll(side =>
             side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
         var dropped = new List<MovementSide>();
-        foreach (var side in FindMissing().Where(side => side.Original is not null))
+        foreach (MovementSide side in FindMissing().Where(side => side.Original is not null))
         {
             // Becoming unknown again before step 3 lets a row of this statement complete the side anew.
             if (OtherSide(side) is { Original: not null } other)
@@ -140,13 +145,18 @@ public static class ImportEndpoints
             account.NewestStatementDate = statement.BalanceDate;
         }
 
-        var earlierMatches = matcher.Matches.Count;
-        matcher.MatchTransfers();
+        Dictionary<string, Account> otherAccounts = await db.Accounts
+            .Where(other => other.UserId == account.UserId && other.Id != account.Id)
+            .SelectMany(other => other.Ibans, (other, iban) => new { Account = other, iban.Iban })
+            .ToDictionaryAsync(other => other.Iban, other => other.Account, cancellationToken);
+        int earlierMatches = matcher.Matches.Count;
+        matcher.MatchTransfers(otherAccounts);
         // Deleting the other account leaves a transaction that this account's statements have not shown yet.
-        var completedTransfers = matcher.Matches.Skip(earlierMatches).Count(match => OtherSide(match.Side) is not null);
+        int completedTransfers = matcher.Matches.Skip(earlierMatches).Count(match => OtherSide(match.Side) is not null);
 
         // No existing account's statement has shown these, so without this they could stay pending forever.
-        foreach (var side in FindMissing().Where(side => side.Original is null && OtherSide(side) is not { Original: not null }))
+        foreach (MovementSide side in FindMissing()
+            .Where(side => side.Original is null && OtherSide(side) is not { Original: not null }))
         {
             dropped.Add(side);
             db.Movements.Remove(side.Movement);
@@ -154,7 +164,8 @@ public static class ImportEndpoints
 
         var newlyBooked = 0;
         // A booked movement is final and never becomes pending again.
-        foreach (var (row, side) in matcher.Matches.Where(match => match.Side.Pending || match.Side.Original is null))
+        foreach ((StatementRow row, MovementSide side) in matcher.Matches
+            .Where(match => match.Side.Pending || match.Side.Original is null))
         {
             newlyBooked += row.Pending || side.Original is null ? 0 : 1;
             Copy(db, row, side);
@@ -164,10 +175,10 @@ public static class ImportEndpoints
             }
         }
 
-        var (newTransactions, newTransfers) = await AddNewAsync(db, account, matcher.Rows, cancellationToken);
+        (int newTransactions, int newTransfers) = AddNew(db, account, matcher.Rows, otherAccounts);
         await db.SaveChangesAsync(cancellationToken);
-        var gaps = await BalanceGap.FindAsync(
-            db.Accounts.Where(a => a.Id == account.Id && a.UserId == account.UserId), cancellationToken);
+        ILookup<int, BalanceGap> gaps = await BalanceGap.FindAsync(
+            db.Accounts.Where(known => known.Id == account.Id && known.UserId == account.UserId), cancellationToken);
         return new
         {
             AccountName = account.Name,
@@ -177,7 +188,8 @@ public static class ImportEndpoints
             SkippedPending = skippedPending,
             // Rows that were not known before and complete or create a transfer.
             Transfers = completedTransfers + newTransfers,
-            DroppedPending = dropped.Select(side => new { side.BookingDate, side.Counterparty, side.Purpose, side.Amount }),
+            DroppedPending = dropped.Select(
+                side => new { side.BookingDate, side.Counterparty, side.Purpose, side.Amount }),
             BalanceGaps = gaps[account.Id],
         };
     }
@@ -189,15 +201,11 @@ public static class ImportEndpoints
     /// <param name="db">The database.</param>
     /// <param name="account">The statement's account with its IBANs.</param>
     /// <param name="rows">The rows to add.</param>
-    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <param name="otherAccounts">The user's other accounts by each of their IBANs.</param>
     /// <returns>The number of new transactions and of new transfers.</returns>
-    private static async Task<(int Transactions, int Transfers)> AddNewAsync(
-        AppDbContext db, Account account, List<StatementRow> rows, CancellationToken cancellationToken)
+    private static (int Transactions, int Transfers) AddNew(
+        AppDbContext db, Account account, List<StatementRow> rows, Dictionary<string, Account> otherAccounts)
     {
-        Dictionary<string, Account> otherAccounts = await db.Accounts
-            .Where(other => other.UserId == account.UserId && other.Id != account.Id)
-            .SelectMany(other => other.Ibans, (other, iban) => new { Account = other, iban.Iban })
-            .ToDictionaryAsync(other => other.Iban, other => other.Account, cancellationToken);
         var transfers = 0;
         foreach (StatementRow row in rows)
         {

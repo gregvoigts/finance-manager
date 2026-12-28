@@ -18,6 +18,12 @@ public static class AccountEndpoints
 
     private record NewBalance(decimal? Balance, DateOnly? BalanceDate);
 
+    /// <summary>What the user enters to add an IBAN.</summary>
+    /// <param name="Iban">The IBAN as typed.</param>
+    private record NewIban(string? Iban);
+
+    /// <summary>Maps the endpoints of this class.</summary>
+    /// <param name="api">The group of all endpoints that need a login.</param>
     public static void MapAccounts(this IEndpointRouteBuilder api)
     {
         api.MapGet("/accounts", GetOverviewAsync);
@@ -26,6 +32,7 @@ public static class AccountEndpoints
         api.MapGet("/accounts/{id:int}/deletion", PreviewDeletionAsync);
         api.MapDelete("/accounts/{id:int}", DeleteAsync);
         api.MapPost("/accounts/{id:int}/balances", ReportBalanceAsync);
+        api.MapPost("/accounts/{id:int}/ibans", AddIbanAsync);
     }
 
     /// <summary>
@@ -122,7 +129,7 @@ public static class AccountEndpoints
             var iban = new AccountIban { Iban = input.Iban };
             if (!Account.IsValidIban(iban.Iban))
             {
-                return Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
+                return InvalidIban();
             }
 
             account.Ibans.Add(iban);
@@ -150,6 +157,63 @@ public static class AccountEndpoints
     public static async Task<IResult?> AddAsync(AppDbContext db, Account account, CancellationToken cancellationToken)
     {
         db.Accounts.Add(account);
+        return await SaveIbanAsync(db, account, account.Ibans.SingleOrDefault(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Adds an IBAN to an account and turns the existing transactions with it into transfers, which have no category.
+    /// </summary>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="input">The IBAN in any spelling.</param>
+    /// <param name="user">The logged-in user, who can change only their own accounts.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is saved.</param>
+    /// <returns>
+    /// 204, 400 for an invalid IBAN, 404 if the user has no such account, or 409 if any account of the user already
+    /// has the IBAN.
+    /// </returns>
+    private static async Task<IResult> AddIbanAsync(
+        int id, NewIban input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
+    {
+        var iban = new AccountIban { Iban = input.Iban ?? "" };
+        if (!Account.IsValidIban(iban.Iban))
+        {
+            return InvalidIban();
+        }
+
+        int userId = user.GetId();
+        // An import running at the same time could otherwise add transactions that the conversion does not see.
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        Account? account = await db.Accounts
+            .Include(known => known.Ibans)
+            .SingleOrDefaultAsync(known => known.Id == id && known.UserId == userId, cancellationToken);
+        if (account is null)
+        {
+            return AccountNotFound();
+        }
+
+        account.Ibans.Add(iban);
+        if (await SaveIbanAsync(db, account, iban, cancellationToken) is { } conflict)
+        {
+            return conflict;
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Saves the pending changes, among them an account's new IBAN, and turns the transactions of the user's other
+    /// accounts that name this IBAN into transfers with this account.
+    /// </summary>
+    /// <param name="db">The database, which already tracks the account and the IBAN.</param>
+    /// <param name="account">The account that gets the IBAN.</param>
+    /// <param name="iban">The new IBAN, or null if the account is created without one.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>Null, or a problem if any account of the user already has the IBAN.</returns>
+    private static async Task<IResult?> SaveIbanAsync(
+        AppDbContext db, Account account, AccountIban? iban, CancellationToken cancellationToken)
+    {
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -160,10 +224,15 @@ public static class AccountEndpoints
             return Results.Problem("Es gibt schon ein Konto mit dieser IBAN.", statusCode: 409);
         }
 
-        string[] ibans = [.. account.Ibans.Select(iban => iban.Iban)];
+        if (iban is null)
+        {
+            return null;
+        }
+
         List<MovementSide> known = await db.MovementSides
             .Where(side => side.Account.UserId == account.UserId
-                && ibans.Contains(side.CounterpartyIban)
+                && side.AccountId != account.Id
+                && side.CounterpartyIban == iban.Iban
                 && side.Movement.Sides.Count == 1)
             .Include(side => side.Account.Ibans)
             .Include(side => side.Movement)
@@ -273,6 +342,12 @@ public static class AccountEndpoints
         return saved > 0;
     }
 
+    /// <summary>Refuses an IBAN whose format is wrong.</summary>
+    /// <returns>A problem with the status 400.</returns>
+    private static IResult InvalidIban() => Results.Problem("Die IBAN ist ungültig.", statusCode: 400);
+
+    /// <summary>Refuses an account that the user does not have.</summary>
+    /// <returns>A problem with the status 404.</returns>
     private static IResult AccountNotFound() => Results.Problem("Dieses Konto gibt es nicht.", statusCode: 404);
 
     private static IResult? CheckBalance(decimal? balance, DateOnly? date)

@@ -44,6 +44,14 @@ public static class TestApi
         HttpClient client, string name, string? iban, decimal balance = 0, string balanceDate = "2026-01-01") =>
         (await PostAccountAsync(client, name, iban, balance, balanceDate)).EnsureSuccessStatusCode();
 
+    /// <summary>Asks to add an IBAN to an account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountId">The number of the account.</param>
+    /// <param name="iban">The IBAN as typed.</param>
+    /// <returns>The answer, which can be a refusal.</returns>
+    public static Task<HttpResponseMessage> PostIbanAsync(HttpClient client, int accountId, string? iban) =>
+        client.PostAsJsonAsync($"/api/accounts/{accountId}/ibans", new { iban }, CancellationToken);
+
     public static Task<HttpResponseMessage> PostBalanceAsync(HttpClient client, int accountId, decimal balance, string balanceDate) =>
         client.PostAsJsonAsync($"/api/accounts/{accountId}/balances", new { balance, balanceDate }, CancellationToken);
 
