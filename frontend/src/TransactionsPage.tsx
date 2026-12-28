@@ -51,9 +51,9 @@ type SortColumn = 'date' | 'counterparty' | 'account' | 'category' | 'amount'
 
 /**
  * Lists transactions and transfers. The user can filter and sort them, assign categories and merge two entries into a
- * transfer. A click on a transaction opens its details, from where the user can step through the list. The address
- * holds the filters that are set, the order unless it is the default, newest first, and the open entry, so that a reload
- * or a bookmark shows the same.
+ * transfer. A click on an entry opens its details, from where the user can step through the list. The address holds the
+ * filters that are set, the order unless it is the default, newest first, and the open entry, so that a reload or a
+ * bookmark shows the same.
  *
  * @returns The page.
  */
@@ -540,18 +540,8 @@ export function TransactionsPage() {
                   {list.transactions.map((transaction) => (
                     <Table.Tr
                       key={transaction.id}
-                      className={
-                        transaction.transferAccountName !== null
-                          ? undefined
-                          : transaction.id === openId
-                            ? 'openable open'
-                            : 'openable'
-                      }
-                      onClick={
-                        transaction.transferAccountName === null
-                          ? (event) => clickRow(event, transaction.id)
-                          : undefined
-                      }
+                      className={transaction.id === openId ? 'openable open' : 'openable'}
+                      onClick={(event) => clickRow(event, transaction.id)}
                     >
                       <Table.Td>
                         <Checkbox
@@ -569,19 +559,15 @@ export function TransactionsPage() {
                       </Table.Td>
                       <Table.Td c="dimmed">{formatDate(transaction.bookingDate)}</Table.Td>
                       <Table.Th scope="row">
-                        {transaction.transferAccountName === null ? (
-                          <UnstyledButton
-                            id={`entry-${transaction.id}`}
-                            className="rowButton"
-                            aria-label={`${transaction.counterparty}, ${amountOf(transaction)}, Details`}
-                            aria-expanded={transaction.id === openId}
-                            onClick={() => openEntry(transaction.id)}
-                          >
-                            {transaction.counterparty}
-                          </UnstyledButton>
-                        ) : (
-                          <Text fw={600}>{nameOf(transaction)}</Text>
-                        )}
+                        <UnstyledButton
+                          id={`entry-${transaction.id}`}
+                          className="rowButton"
+                          aria-label={`${nameOf(transaction)}${transaction.transferAccountName === null ? '' : ` von ${accountsOf(transaction)}`}, ${amountOf(transaction)}, Details`}
+                          aria-expanded={transaction.id === openId}
+                          onClick={() => openEntry(transaction.id)}
+                        >
+                          {nameOf(transaction)}
+                        </UnstyledButton>
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
                           {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
                         </Text>
@@ -607,22 +593,20 @@ export function TransactionsPage() {
                         )}
                       </Table.Td>
                       <Table.Td pr={0}>
-                        {transaction.transferAccountName === null && (
-                          <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="var(--edge)"
-                            strokeWidth="1.8"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                            style={{ display: 'block', marginLeft: 'auto' }}
-                          >
-                            <path d="M6 3.5 10.5 8 6 12.5" />
-                          </svg>
-                        )}
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="var(--edge)"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          style={{ display: 'block', marginLeft: 'auto' }}
+                        >
+                          <path d="M6 3.5 10.5 8 6 12.5" />
+                        </svg>
                       </Table.Td>
                     </Table.Tr>
                   ))}
