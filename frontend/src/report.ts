@@ -7,9 +7,10 @@ export interface Row {
 
 /** A top-level category, including its subcategories. Its amounts are negative for expenses. */
 export interface CategoryRow extends Row {
+  id: number
   name: string
-  /** A subcategory without a name holds the transactions assigned to the parent itself. */
-  subcategories: (Row & { name: string | null })[]
+  /** A subcategory without an id and a name holds the transactions assigned to the parent itself. */
+  subcategories: (Row & { id: number | null; name: string | null })[]
 }
 
 /** The monthly report of one year. */
