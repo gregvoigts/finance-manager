@@ -10,7 +10,7 @@ public class LoginTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Api_needs_a_session_while_the_page_and_its_files_do_not()
     {
-        var client = app.CreateClient();
+        HttpClient client = app.CreateClient();
 
         // No endpoint opts in to protection, so an unknown path shows the default.
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/unknown", _cancellationToken)).StatusCode);
@@ -22,11 +22,11 @@ public class LoginTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Login_starts_a_session_and_logout_ends_it()
     {
         await app.CreateLoggedInClientAsync();
-        var client = app.CreateClient();
+        HttpClient client = app.CreateClient();
 
-        var login = await client.PostAsJsonAsync(
+        HttpResponseMessage login = await client.PostAsJsonAsync(
             "/api/login", new { Name = AppFixture.AdminName, AppFixture.Password }, _cancellationToken);
-        var cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
+        string cookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
         Assert.Contains("httponly", cookie);
         Assert.Contains("samesite=strict", cookie);
         Assert.Contains($"\"userName\":\"{AppFixture.AdminName}\"", await client.GetStringAsync("/api/session", _cancellationToken));
@@ -43,7 +43,7 @@ public class LoginTests(AppFixture app) : IClassFixture<AppFixture>
     {
         await app.CreateLoggedInClientAsync();
 
-        var response = await app.CreateClient().PostAsJsonAsync(
+        HttpResponseMessage response = await app.CreateClient().PostAsJsonAsync(
             "/api/login", new { Name = name, Password = password }, _cancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);

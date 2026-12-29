@@ -53,9 +53,9 @@ public static class Sessions
 
     private static async Task RejectEndedSessionAsync(CookieValidatePrincipalContext context)
     {
-        var userId = context.Principal!.GetId();
+        int userId = context.Principal!.GetId();
         var stamp = Guid.Parse(context.Principal!.FindFirstValue(StampClaim)!);
-        var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+        AppDbContext db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
         if (!await db.Users.AnyAsync(user => user.Id == userId && user.SessionStamp == stamp, context.HttpContext.RequestAborted))
         {
             context.RejectPrincipal();

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using FinanceManager.Auth;
 using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FinanceManager.Transactions;
 
@@ -324,10 +325,10 @@ public static class TransactionEndpoints
     private static async Task<IResult> CategorizeAsync(
         int id, Assignment input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
-        var userId = user.GetId();
+        int userId = user.GetId();
         // Otherwise the transaction could become a transfer, or the category disappear, between check and update.
-        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
-        var movement = await db.Movements
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        Movement? movement = await db.Movements
             .Include(m => m.Sides)
             .SingleOrDefaultAsync(m => m.Id == id && m.Sides.Any(side => side.Account.UserId == userId), cancellationToken);
         if (movement is null)
@@ -372,9 +373,9 @@ public static class TransactionEndpoints
             return Results.Problem("Bitte wähle genau zwei Einträge aus.", statusCode: 400);
         }
 
-        var userId = user.GetId();
-        await using var transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
-        var movements = await db.Movements
+        int userId = user.GetId();
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        List<Movement> movements = await db.Movements
             .Include(m => m.Sides)
             .Where(m => (m.Id == firstId || m.Id == secondId) && m.Sides.Any(side => side.Account.UserId == userId))
             .ToListAsync(cancellationToken);
@@ -388,7 +389,7 @@ public static class TransactionEndpoints
             return Results.Problem(obstacle, statusCode: 409);
         }
 
-        var moved = merged.Sides.Single(side => side.Original is not null);
+        MovementSide moved = merged.Sides.Single(side => side.Original is not null);
         kept.RemoveCategory();
         await db.SaveChangesAsync(cancellationToken);
         // The known side replaces the unknown one of a half-known transfer.
@@ -414,10 +415,10 @@ public static class TransactionEndpoints
             return "Ein Umsatz und eine Umbuchung können nicht zusammengeführt werden.";
         }
 
-        var side = first.Sides[0];
+        MovementSide side = first.Sides[0];
         if (first.Sides.Count == 1)
         {
-            var other = second.Sides[0];
+            MovementSide other = second.Sides[0];
             return side.AccountId == other.AccountId ? "Beide sind Umsätze desselben Kontos."
                 : Math.Abs(side.Amount) != Math.Abs(other.Amount) ? "Die Beträge sind nicht gleich."
                 : side.Amount != -other.Amount ? "Beide Umsätze haben dieselbe Richtung."
@@ -427,14 +428,14 @@ public static class TransactionEndpoints
                 : null;
         }
 
-        var same = second.Sides.Find(s => s.AccountId == side.AccountId);
+        MovementSide? same = second.Sides.Find(s => s.AccountId == side.AccountId);
         if (same is null || !second.Sides.Exists(s => s.AccountId == first.Sides[1].AccountId))
         {
             return "Die Umbuchungen verbinden nicht dieselben Konten.";
         }
 
-        var known = first.Sides.Find(s => s.Original is not null);
-        var otherKnown = second.Sides.Find(s => s.Original is not null);
+        MovementSide? known = first.Sides.Find(s => s.Original is not null);
+        MovementSide? otherKnown = second.Sides.Find(s => s.Original is not null);
         return Math.Abs(side.Amount) != Math.Abs(same.Amount) ? "Die Beträge sind nicht gleich."
             : side.Amount != same.Amount ? "Die Umbuchungen haben nicht dieselbe Richtung."
             : first.Sides.TrueForAll(s => s.Original is not null) || second.Sides.TrueForAll(s => s.Original is not null)

@@ -175,7 +175,7 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
     public async Task Simultaneous_moves_cannot_create_a_third_level()
     {
         HttpClient client = await app.LogInAsNewUserAsync();
-        for (var i = 0; i < 10; i++)
+        for (int i = 0; i < 10; i++)
         {
             int first = await CreateCategoryAsync(client, "A");
             int second = await CreateCategoryAsync(client, "B");

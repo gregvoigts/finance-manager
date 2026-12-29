@@ -61,7 +61,7 @@ public class TransactionSortingTests(AppFixture app) : IClassFixture<AppFixture>
         int giro = overview!.Accounts.Single(account => account.Name == "Giro").Id;
         string[] expected = purposes.Split(' ');
 
-        for (var limit = 1; limit <= expected.Length + 1; limit++)
+        for (int limit = 1; limit <= expected.Length + 1; limit++)
         {
             EntryList? list = await client.GetFromJsonAsync<EntryList>(
                 $"/api/transactions?limit={limit}&{query.Replace("giro", $"{giro}")}", _cancellationToken);

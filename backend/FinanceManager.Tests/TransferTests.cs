@@ -60,13 +60,13 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Either_side_first_then_the_other_then_both_again_leaves_one_transfer(bool senderFirst)
     {
-        var client = await CreateAccountsAsync();
-        var sender = Giro(ToSavings("10.12.26", "Sparrate"));
-        var recipient = Sparen(FromGiro("11.12.26", "Eingang Sparrate"));
-        var (first, second) = senderFirst ? (sender, recipient) : (recipient, sender);
+        HttpClient client = await CreateAccountsAsync();
+        byte[] sender = Giro(ToSavings("10.12.26", "Sparrate"));
+        byte[] recipient = Sparen(FromGiro("11.12.26", "Eingang Sparrate"));
+        (byte[]? first, byte[]? second) = senderFirst ? (sender, recipient) : (recipient, sender);
 
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, first)).Counts);
-        var id = (await ListAsync(client)).Single().Id;
+        int id = (await ListAsync(client)).Single().Id;
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, second)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, first)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, second)).Counts);
@@ -86,7 +86,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Half_known_transfer_counts_toward_both_accounts_and_follows_the_known_side()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
 
         await ImportAsync(client, Giro(ToSavings("10.12.26", "alt", Pending)));
         await AssertStateAsync(client, giro: ("2026-12-10", true), savings: ("2026-12-10", true));
@@ -112,15 +112,15 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Sides_are_booked_independently_and_repeated_imports_change_nothing(bool pendingFirst)
     {
-        var client = await CreateAccountsAsync();
-        var pending = Giro(ToSavings("10.12.26", "angekündigt", Pending));
-        var booked = Sparen(FromGiro("12.12.26", "Eingang"));
-        foreach (var file in pendingFirst ? new[] { pending, booked } : [booked, pending])
+        HttpClient client = await CreateAccountsAsync();
+        byte[] pending = Giro(ToSavings("10.12.26", "angekündigt", Pending));
+        byte[] booked = Sparen(FromGiro("12.12.26", "Eingang"));
+        foreach (byte[]? file in pendingFirst ? new[] { pending, booked } : [booked, pending])
         {
             Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, file)).Counts);
         }
 
-        for (var repetition = 0; repetition < 2; repetition++)
+        for (int repetition = 0; repetition < 2; repetition++)
         {
             await AssertStateAsync(client, giro: ("2026-12-10", true), savings: ("2026-12-12", false));
             Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, pending)).Counts);
@@ -128,7 +128,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
 
         // More than five days from the other side, which no longer matters once the transfer is complete.
-        var final = Giro(ToSavings("19.12.26", "gebucht"));
+        byte[] final = Giro(ToSavings("19.12.26", "gebucht"));
         Assert.Equal((0, 0, 1, 0, 0, 0), (await ImportAsync(client, final)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, final)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
@@ -143,7 +143,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("16.12.26", 2)]
     public async Task Sides_may_be_booked_at_most_five_days_apart(string date, int transfers)
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26")));
 
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, Sparen(FromGiro(date)))).Counts);
@@ -154,11 +154,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Only_a_row_with_the_same_amount_and_opposite_direction_completes_a_transfer()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await CreateAccountAsync(client, "Drittes", "DE12500105170648489890");
         await ImportAsync(client, Giro(ToSavings("10.12.26")));
 
-        var others = Sparen(
+        byte[] others = Sparen(
             FromGiro("10.12.26", amount: "100,01"),
             Row("10.12.26", Booked, "E", "E", "zurück", "Ausgang", "-100", iban: Iban),
             Row("10.12.26", Booked, "E", "E", "Drittes", "Eingang", "100", iban: "DE12500105170648489890"));
@@ -172,15 +172,15 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Of_two_equal_transfers_the_nearest_is_completed_at_each_stage(bool together)
     {
-        var client = await CreateAccountsAsync();
-        var sender = Giro(ToSavings("10.12.26", "erster"), ToSavings("13.12.26", "zweiter"));
+        HttpClient client = await CreateAccountsAsync();
+        byte[] sender = Giro(ToSavings("10.12.26", "erster"), ToSavings("13.12.26", "zweiter"));
         await ImportAsync(client, sender);
-        var ids = (await ListAsync(client)).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Dictionary<string, int> ids = (await ListAsync(client)).ToDictionary(entry => entry.Purpose, entry => entry.Id);
 
-        var first = FromGiro("11.12.26", "zu erster");
-        var second = FromGiro("14.12.26", "zu zweiter");
+        string first = FromGiro("11.12.26", "zu erster");
+        string second = FromGiro("14.12.26", "zu zweiter");
         byte[][] files = together ? [Sparen(first, second)] : [Sparen(second), Sparen(second, first)];
-        foreach (var file in files)
+        foreach (byte[] file in files)
         {
             await ImportAsync(client, file);
             Assert.Equal(0, (await ImportAsync(client, file)).Transfers);
@@ -188,7 +188,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             Assert.Equal(2, (await ListAsync(client)).Length);
         }
 
-        var completed = (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Dictionary<string, int> completed = (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
         Assert.Equal(ids.ToDictionary(entry => "zu " + entry.Key, entry => entry.Value), completed);
         Assert.Equal([-200m, 200m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
     }
@@ -196,9 +196,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Dropped_side_deletes_the_transfer_only_if_the_other_side_is_unknown()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26", "allein", Pending)));
-        var alone = await ImportAsync(client, Giro());
+        Summary alone = await ImportAsync(client, Giro());
         Assert.Equal("allein", Assert.Single(alone.DroppedPending).Purpose);
         Assert.Empty(await ListAsync(client));
 
@@ -217,7 +217,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Side_dropped_from_a_transfer_of_two_pending_sides_follows_the_other_side()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26", status: Pending)));
         await ImportAsync(client, Sparen(FromGiro("12.12.26", status: Pending)));
         await ImportAsync(client, Giro());
@@ -230,7 +230,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Row_too_late_for_its_pending_side_still_completes_the_transfer_of_the_other_side()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("07.12.26", status: Pending)));
         await ImportAsync(client, Sparen(FromGiro("12.12.26", status: Pending)));
         await ImportAsync(client, Sparen(FromGiro("14.12.26")));
@@ -243,11 +243,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Old_statement_completes_transfers_only_with_booked_rows()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"));
         await ImportAsync(client, Giro(ToSavings("10.12.26"), ToSavings("14.12.26", amount: "-50")));
 
-        var old = Sparen(FromGiro("11.12.26", status: Pending), FromGiro("15.12.26", amount: "50"));
+        byte[] old = Sparen(FromGiro("11.12.26", status: Pending), FromGiro("15.12.26", amount: "50"));
         Assert.Equal((0, 0, 0, 1, 1, 0), (await ImportAsync(client, old)).Counts);
 
         Assert.Equal(
@@ -259,9 +259,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Row_with_the_statements_own_iban_is_a_transaction()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
 
-        var file = Giro(Row("10.12.26", Booked, "E", "E", "Zinsen", "Eingang", "1", iban: Iban));
+        byte[] file = Giro(Row("10.12.26", Booked, "E", "E", "Zinsen", "Eingang", "1", iban: Iban));
         Assert.Equal((1, 0, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
 
         Assert.Null((await ListAsync(client)).Single().TransferAccountName);
@@ -270,18 +270,18 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Creating_an_account_by_hand_converts_its_old_transactions()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban);
-        var giro = Giro(ToSavings("10.12.26"), ToSavings("14.12.26", status: Pending), Out("10.12.26", "Kino", "-9"));
+        byte[] giro = Giro(ToSavings("10.12.26"), ToSavings("14.12.26", status: Pending), Out("10.12.26", "Kino", "-9"));
         Assert.Equal((3, 0, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
-        var stranger = await app.LogInAsNewUserAsync();
+        HttpClient stranger = await app.LogInAsNewUserAsync();
         await ImportAsync(stranger, giro);
 
         await CreateAccountAsync(client, "Bargeld", null);
         Assert.All(await ListAsync(client), entry => Assert.Null(entry.TransferAccountName));
         await CreateAccountAsync(client, "Sparen", "de75 5121 0800 1245 1261 99");
 
-        var savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen");
+        Account savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen");
         Assert.Equal((100, 200), (savings.Balance, savings.ProjectedBalance));
         Assert.Equal(3, (await ListAsync(client)).Length);
         Assert.All(await ListAsync(stranger), entry => Assert.Null(entry.TransferAccountName));
@@ -295,10 +295,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Creating_an_account_during_import_converts_before_its_rows_are_matched()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26")), "Giro");
 
-        var summary = await ImportAsync(client, Sparen(FromGiro("11.12.26"), FromGiro("30.12.26")), "Sparen");
+        Summary summary = await ImportAsync(client, Sparen(FromGiro("11.12.26"), FromGiro("30.12.26")), "Sparen");
 
         Assert.Equal((0, 0, 0, 0, 2, 0), summary.Counts);
         Assert.Equal(2, (await ListAsync(client)).Length);
@@ -311,9 +311,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Account_created_by_hand_during_an_import_misses_no_transaction()
     {
         // Repeated, because the outcome depends on which request comes first.
-        for (var attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            var client = await app.LogInAsNewUserAsync();
+            HttpClient client = await app.LogInAsNewUserAsync();
             await CreateAccountAsync(client, "Giro", Iban);
 
             await Task.WhenAll(
@@ -521,7 +521,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             await MergeAllAsync(client);
         }
 
-        for (var repetition = 0; repetition < 2; repetition++)
+        for (int repetition = 0; repetition < 2; repetition++)
         {
             Assert.False(Assert.Single(await ListAsync(client)).HalfKnown);
             Entry giroSide = await SideAsync(client, "Giro");
@@ -641,7 +641,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Iban_added_during_an_import_misses_no_transaction()
     {
         // Repeated, because the outcome depends on which request comes first.
-        for (var attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < 20; attempt++)
         {
             HttpClient client = await CreateAccountsAsync();
 
@@ -798,7 +798,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task List_finds_a_transfer_through_either_side_and_shows_it_once()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26", "Rate", Pending)));
         await ImportAsync(client, Sparen(FromGiro("12.12.26", "Eingang")));
         var giro = new DateOnly(2026, 12, 10);
@@ -906,11 +906,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Summary_counts_every_row_once()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(
             ToSavings("10.12.26"), Out("10.12.26", "Kino", "-9", status: Pending), Out("10.12.26", "Hotel", "-50")));
 
-        var summary = await ImportAsync(client, Giro(
+        Summary summary = await ImportAsync(client, Giro(
             ToSavings("10.12.26"), Out("11.12.26", "Kino", "-9"), Out("10.12.26", "Hotel", "-50"),
             ToSavings("20.12.26"), Out("20.12.26", "Bäckerei", "-2")));
 
@@ -920,7 +920,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Deleting_an_account_deletes_its_transactions_and_changes_no_other_balance()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(
             ToSavings("10.12.26", "beidseitig"), ToSavings("20.12.26", "nur Giro", amount: "-50"),
             ToSavings("22.12.26", "vorgemerkt", Pending, "-7"),
@@ -928,14 +928,14 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await ImportAsync(client, Sparen(
             FromGiro("12.12.26", "Eingang"), FromGiro("28.12.26", "nur Sparen", amount: "3"), In("15.12.26", "Bank", "1")));
         string[] dates = ["2025-12-31", "2026-12-01", "2026-12-11", "2026-12-12", "2026-12-15", "2026-12-20", "2026-12-28"];
-        var before = await SavingsBalancesAsync();
+        List<(decimal, decimal)> before = await SavingsBalancesAsync();
 
         Assert.Equal(new Deletion(Transactions: 2, Transfers: 4), await GetDeletionAsync(client, "Giro"));
         await DeleteAsync(client, "Giro");
 
         Assert.Equal(before, await SavingsBalancesAsync());
         Assert.Equal("Sparen", Assert.Single((await GetOverviewAsync(client)).Accounts).Name);
-        var entries = await ListAsync(client);
+        Entry[] entries = await ListAsync(client);
         Assert.Equal(
             [("nur Sparen", 3, false), ("vorgemerkt", 7, true), ("nur Giro", 50, false), ("Bank", 1, false), ("Eingang", 100, false)],
             entries.Select(entry => (entry.Counterparty == "Bank" ? "Bank" : entry.Purpose, entry.Amount, entry.Pending)));
@@ -944,9 +944,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         async Task<List<(decimal, decimal)>> SavingsBalancesAsync()
         {
             var balances = new List<(decimal, decimal)>();
-            foreach (var query in dates.Select(date => "?date=" + date).Append(""))
+            foreach (string? query in dates.Select(date => "?date=" + date).Append(""))
             {
-                var savings = (await GetOverviewAsync(client, query)).Accounts.Single(account => account.Name == "Sparen");
+                Account savings = (await GetOverviewAsync(client, query)).Accounts.Single(account => account.Name == "Sparen");
                 balances.Add((savings.Balance, savings.ProjectedBalance));
             }
 
@@ -957,10 +957,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task User_cannot_delete_the_account_of_another()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26"), Out("10.12.26", "Kino", "-9")));
-        var id = await GetIdAsync(client, "Giro");
-        var stranger = await app.LogInAsNewUserAsync();
+        int id = await GetIdAsync(client, "Giro");
+        HttpClient stranger = await app.LogInAsNewUserAsync();
 
         Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"/api/accounts/{id}/deletion", _cancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await stranger.DeleteAsync($"/api/accounts/{id}", _cancellationToken)).StatusCode);
@@ -972,17 +972,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Statement_completes_the_movement_that_only_the_deleted_account_had_shown()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("10.12.26", "nah"), ToSavings("20.12.26", "zu weit")));
         await DeleteAsync(client, "Giro");
-        var id = (await ListAsync(client)).Single(entry => entry.Purpose == "nah").Id;
+        int id = (await ListAsync(client)).Single(entry => entry.Purpose == "nah").Id;
 
         // The first row is 5 days away from the first movement; the second is 6 days away from the other one.
-        var file = Sparen(FromGiro("15.12.26", "Eingang"), FromGiro("26.12.26", "neu"));
+        byte[] file = Sparen(FromGiro("15.12.26", "Eingang"), FromGiro("26.12.26", "neu"));
         Assert.Equal((1, 1, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
         Assert.Equal((0, 2, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
 
-        var entries = await ListAsync(client);
+        Entry[] entries = await ListAsync(client);
         Assert.Equal(["neu", "zu weit", "Eingang"], entries.Select(entry => entry.Purpose));
         Assert.Equal((id, new DateOnly(2026, 12, 15)), (entries[2].Id, entries[2].BookingDate));
         Assert.All(entries, entry => Assert.Null(entry.TransferAccountName));
@@ -993,16 +993,16 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Creating_the_deleted_account_again_restores_the_transfer(bool giroFirst)
     {
-        var client = await CreateAccountsAsync();
-        var giro = Giro(ToSavings("10.12.26", "Rate"));
-        var savings = Sparen(FromGiro("12.12.26", "Eingang"));
+        HttpClient client = await CreateAccountsAsync();
+        byte[] giro = Giro(ToSavings("10.12.26", "Rate"));
+        byte[] savings = Sparen(FromGiro("12.12.26", "Eingang"));
         await ImportAsync(client, giro);
         await DeleteAsync(client, "Giro");
         await CreateAccountAsync(client, "Giro", Iban);
 
         // No statement of either existing account has shown the transfer now.
         await AssertStateAsync(client, giro: ("2026-12-10", false), savings: ("2026-12-10", false));
-        var files = giroFirst ? new[] { giro, savings } : [savings, giro];
+        byte[][] files = giroFirst ? new[] { giro, savings } : [savings, giro];
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, files[0])).Counts);
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, files[1])).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, files[0])).Counts);
@@ -1018,7 +1018,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Pending_movement_no_statement_vouches_for_is_completed_or_dropped(bool recreated)
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(
             ToSavings("10.12.26", "erscheint", Pending), ToSavings("11.12.26", "erscheint nie", Pending, "-50")));
         await DeleteAsync(client, "Giro");
@@ -1031,12 +1031,12 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await ImportAsync(client, CreateForPeriod("01.11.2026 - 30.11.2026", Savings, "30.11.2026", "0"));
         Assert.Equal(2, (await ListAsync(client)).Length);
 
-        var file = Sparen(FromGiro("12.12.26", "Eingang"));
-        var summary = await ImportAsync(client, file);
+        byte[] file = Sparen(FromGiro("12.12.26", "Eingang"));
+        Summary summary = await ImportAsync(client, file);
         Assert.Equal((0, recreated ? 0 : 1, 0, 0, recreated ? 1 : 0, 1), summary.Counts);
         Assert.Equal("erscheint nie", Assert.Single(summary.DroppedPending).Purpose);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, file)).Counts);
-        var entry = await SideAsync(client, "Sparen");
+        Entry entry = await SideAsync(client, "Sparen");
         Assert.Equal(("Eingang", 100, false), (entry.Purpose, entry.Amount, entry.Pending));
     }
 
@@ -1045,20 +1045,20 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Merged_transactions_keep_their_own_sides_and_are_known_to_later_imports(bool senderFirst)
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         // Neither row names the other account's IBAN, and the dates are far apart.
-        var giro = Giro(Out("02.12.26", "Tagesgeld", "-100", "Rate"));
-        var savings = Sparen(In("28.12.26", "Erika", "100", "Eingang"));
+        byte[] giro = Giro(Out("02.12.26", "Tagesgeld", "-100", "Rate"));
+        byte[] savings = Sparen(In("28.12.26", "Erika", "100", "Eingang"));
         await ImportAsync(client, giro);
         await ImportAsync(client, savings);
-        var ids = (await ListAsync(client)).OrderBy(entry => entry.Amount).Select(entry => entry.Id).ToArray();
+        int[] ids = (await ListAsync(client)).OrderBy(entry => entry.Amount).Select(entry => entry.Id).ToArray();
 
         (await MergeAsync(client, senderFirst ? ids : [ids[1], ids[0]])).EnsureSuccessStatusCode();
 
-        for (var repetition = 0; repetition < 2; repetition++)
+        for (int repetition = 0; repetition < 2; repetition++)
         {
             await AssertStateAsync(client, giro: ("2026-12-02", false), savings: ("2026-12-28", false));
-            var (giroSide, savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
+            (Entry? giroSide, Entry? savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
             Assert.Equal(("Rate", "Sparen"), (giroSide.Purpose, giroSide.TransferAccountName));
             Assert.Equal(("Eingang", "Giro"), (savingsSide.Purpose, savingsSide.TransferAccountName));
             Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
@@ -1071,19 +1071,19 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Merged_half_known_transfers_count_once_and_are_known_to_later_imports(bool senderFirst)
     {
-        var client = await CreateAccountsAsync();
-        var giro = Giro(ToSavings("02.12.26", "Rate"));
-        var savings = Sparen(FromGiro("28.12.26", "Eingang"));
+        HttpClient client = await CreateAccountsAsync();
+        byte[] giro = Giro(ToSavings("02.12.26", "Rate"));
+        byte[] savings = Sparen(FromGiro("28.12.26", "Eingang"));
         await ImportAsync(client, giro);
         await ImportAsync(client, savings);
         Assert.Equal([-200m, 200m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
-        var entries = await ListAsync(client);
+        Entry[] entries = await ListAsync(client);
         Assert.All(entries, entry => Assert.True(entry.HalfKnown));
-        var ids = entries.OrderBy(entry => entry.BookingDate).Select(entry => entry.Id).ToArray();
+        int[] ids = entries.OrderBy(entry => entry.BookingDate).Select(entry => entry.Id).ToArray();
 
         (await MergeAsync(client, senderFirst ? ids : [ids[1], ids[0]])).EnsureSuccessStatusCode();
 
-        for (var repetition = 0; repetition < 2; repetition++)
+        for (int repetition = 0; repetition < 2; repetition++)
         {
             await AssertStateAsync(client, giro: ("2026-12-02", false), savings: ("2026-12-28", false));
             Assert.Equal(("Rate", false), ((await SideAsync(client, "Giro")).Purpose, (await SideAsync(client, "Giro")).HalfKnown));
@@ -1097,7 +1097,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Entries_that_do_not_belong_together_are_not_merged_and_the_reason_is_given()
     {
         const string third = "DE12500105170648489890";
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await CreateAccountAsync(client, "Drittes", third);
         await ImportAsync(client, Giro(
             Out("10.12.26", "Laden", "-100", "giro -100"), Out("10.12.26", "Laden", "-50", "giro -50"),
@@ -1110,9 +1110,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             Row("28.12.26", Booked, "E", "E", "zurück an Giro", "Ausgang", "-30", iban: Iban)));
         await ImportAsync(client, CreateForPeriod("01.12.2026 - 31.12.2026", third, "01.12.2026", "0",
             Row("28.12.26", Booked, "E", "E", "an Drittes", "Eingang", "30", iban: Iban)));
-        var before = await ListAsync(client);
-        var overview = await GetOverviewAsync(client);
-        var ids = before.ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Entry[] before = await ListAsync(client);
+        Overview overview = await GetOverviewAsync(client);
+        Dictionary<string, int> ids = before.ToDictionary(entry => entry.Purpose, entry => entry.Id);
 
         await AssertRefusedAsync("Beträge", "giro -50", "sparen 100");
         await AssertRefusedAsync("Richtung", "giro -100", "sparen -100");
@@ -1139,7 +1139,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
         async Task AssertProblemAsync(HttpStatusCode status, string reason, params int[] selected)
         {
-            var response = await MergeAsync(client, selected);
+            HttpResponseMessage response = await MergeAsync(client, selected);
             Assert.Equal(status, response.StatusCode);
             Assert.Contains(reason, (await response.Content.ReadFromJsonAsync<Problem>(_cancellationToken))!.Detail);
         }
@@ -1148,14 +1148,14 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Merged_pending_side_is_booked_by_a_later_statement()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("02.12.26", "Tagesgeld", "-100", "angekündigt", Pending)));
-        var savings = Sparen(In("28.12.26", "Erika", "100", "Eingang"));
+        byte[] savings = Sparen(In("28.12.26", "Erika", "100", "Eingang"));
         await ImportAsync(client, savings);
         await MergeAllAsync(client);
         await AssertStateAsync(client, giro: ("2026-12-02", true), savings: ("2026-12-28", false));
 
-        var booked = Giro(Out("05.12.26", "Tagesgeld", "-100", "gebucht"));
+        byte[] booked = Giro(Out("05.12.26", "Tagesgeld", "-100", "gebucht"));
         Assert.Equal((0, 0, 1, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
@@ -1167,18 +1167,18 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(true)]
     public async Task Merged_pending_side_that_was_dropped_is_completed_anew(bool otherSideChanges)
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("20.12.26", "Tagesgeld", "-100", "angekündigt", Pending)));
         await ImportAsync(client, Sparen(In("20.12.26", "Erika", "100", "Eingang", Pending)));
         await MergeAllAsync(client);
 
         Assert.Equal((0, 0, 0, 0, 0, 0), (await ImportAsync(client, Giro())).Counts);
         await AssertStateAsync(client, giro: ("2026-12-20", true), savings: ("2026-12-20", true));
-        var savings = Sparen(In(otherSideChanges ? "21.12.26" : "20.12.26", "Erika", "100", "Eingang"));
+        byte[] savings = Sparen(In(otherSideChanges ? "21.12.26" : "20.12.26", "Erika", "100", "Eingang"));
         await ImportAsync(client, savings);
 
         // The rows still do not name the other account's IBAN. Adding the money again could not be undone by merging.
-        var booked = Giro(Out("22.12.26", "Tagesgeld", "-100", "gebucht"));
+        byte[] booked = Giro(Out("22.12.26", "Tagesgeld", "-100", "gebucht"));
         Assert.Equal((0, 0, 0, 0, 1, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
@@ -1189,22 +1189,22 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Transaction_left_over_from_a_deleted_account_is_merged_only_after_its_own_statement_showed_it()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await CreateAccountAsync(client, "Drittes", "DE12500105170648489890");
         await ImportAsync(client, Giro(ToSavings("10.12.26")));
         await DeleteAsync(client, "Giro");
-        var third = CreateForPeriod(
+        byte[] third = CreateForPeriod(
             "01.12.2026 - 31.12.2026", "DE12500105170648489890", "01.12.2026", "0",
             Out("28.12.26", "Tagesgeld", "-100", status: Pending));
         await ImportAsync(client, third);
-        var ids = (await ListAsync(client)).Select(entry => entry.Id).ToArray();
+        int[] ids = (await ListAsync(client)).Select(entry => entry.Id).ToArray();
 
-        var refused = await MergeAsync(client, ids);
+        HttpResponseMessage refused = await MergeAsync(client, ids);
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Contains("Umsatzliste", (await refused.Content.ReadFromJsonAsync<Problem>(_cancellationToken))!.Detail);
         Assert.Equal(2, (await ListAsync(client)).Length);
 
-        var savings = Sparen(FromGiro("11.12.26", "Eingang"));
+        byte[] savings = Sparen(FromGiro("11.12.26", "Eingang"));
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
         (await MergeAsync(client, ids)).EnsureSuccessStatusCode();
         Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
@@ -1216,17 +1216,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Transfer_no_statement_vouches_for_is_not_merged()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(ToSavings("02.12.26")));
         await DeleteAsync(client, "Giro");
         await CreateAccountAsync(client, "Giro", Iban);
         // One complete transfer and one that only the sender knows.
         await ImportAsync(client, Giro(ToSavings("15.12.26", "vollständig"), ToSavings("28.12.26", "Giro")));
         await ImportAsync(client, Sparen(FromGiro("15.12.26", "vollständig")));
-        var entries = await ListAsync(client);
-        var unknown = entries.Single(entry => entry.BookingDate == new DateOnly(2026, 12, 2)).Id;
+        Entry[] entries = await ListAsync(client);
+        int unknown = entries.Single(entry => entry.BookingDate == new DateOnly(2026, 12, 2)).Id;
 
-        foreach (var other in entries.Where(entry => entry.Id != unknown))
+        foreach (Entry? other in entries.Where(entry => entry.Id != unknown))
         {
             Assert.Equal(HttpStatusCode.Conflict, (await MergeAsync(client, unknown, other.Id)).StatusCode);
         }
@@ -1270,11 +1270,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Merging_removes_the_categories_of_both_transactions()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("10.12.26", "Tagesgeld", "-100")));
         await ImportAsync(client, Sparen(In("10.12.26", "Erika", "100")));
-        var category = await CreateCategoryAsync(client, "Sparrate");
-        foreach (var entry in await ListAsync(client))
+        int category = await CreateCategoryAsync(client, "Sparrate");
+        foreach (Entry entry in await ListAsync(client))
         {
             (await PutCategoryAsync(client, entry.Id, category)).EnsureSuccessStatusCode();
         }
@@ -1289,9 +1289,9 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task User_cannot_merge_the_entries_of_another()
     {
-        var clients = new[] { await CreateAccountsAsync(), await CreateAccountsAsync() };
+        HttpClient[] clients = new[] { await CreateAccountsAsync(), await CreateAccountsAsync() };
         var ids = new List<int[]>();
-        foreach (var client in clients)
+        foreach (HttpClient? client in clients)
         {
             await ImportAsync(client, Giro(Out("10.12.26", "Tagesgeld", "-100")));
             await ImportAsync(client, Sparen(In("10.12.26", "Erika", "100")));
@@ -1310,21 +1310,21 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Simultaneous_merges_and_imports_neither_lose_nor_duplicate_money()
     {
         // Repeated, because the outcome depends on which request comes first.
-        for (var attempt = 0; attempt < 10; attempt++)
+        for (int attempt = 0; attempt < 10; attempt++)
         {
-            var client = await CreateAccountsAsync();
-            var giro = Giro(Out("10.12.26", "Tagesgeld", "-100", status: Pending));
-            var savings = Sparen(In("10.12.26", "Erika", "100", "eins"), In("10.12.26", "Erika", "100", "zwei"));
+            HttpClient client = await CreateAccountsAsync();
+            byte[] giro = Giro(Out("10.12.26", "Tagesgeld", "-100", status: Pending));
+            byte[] savings = Sparen(In("10.12.26", "Erika", "100", "eins"), In("10.12.26", "Erika", "100", "zwei"));
             await ImportAsync(client, giro);
             await ImportAsync(client, savings);
-            var entries = await ListAsync(client);
-            var sender = entries.Single(entry => entry.Amount < 0).Id;
-            var recipients = entries.Where(entry => entry.Amount > 0).Select(entry => entry.Id).ToArray();
+            Entry[] entries = await ListAsync(client);
+            int sender = entries.Single(entry => entry.Amount < 0).Id;
+            int[] recipients = entries.Where(entry => entry.Amount > 0).Select(entry => entry.Id).ToArray();
 
-            var merges = new[] { MergeAsync(client, sender, recipients[0]), MergeAsync(client, recipients[1], sender) };
-            var imports = new[] { ImportAsync(client, Giro(Out("11.12.26", "Tagesgeld", "-100"))), ImportAsync(client, savings) };
+            Task<HttpResponseMessage>[] merges = new[] { MergeAsync(client, sender, recipients[0]), MergeAsync(client, recipients[1], sender) };
+            Task<Summary>[] imports = new[] { ImportAsync(client, Giro(Out("11.12.26", "Tagesgeld", "-100"))), ImportAsync(client, savings) };
             await Task.WhenAll(imports);
-            var statuses = (await Task.WhenAll(merges)).Select(response => response.StatusCode).ToArray();
+            HttpStatusCode[] statuses = (await Task.WhenAll(merges)).Select(response => response.StatusCode).ToArray();
 
             Assert.Single(statuses, HttpStatusCode.NoContent);
             Assert.Single(statuses, status => status is HttpStatusCode.NotFound or HttpStatusCode.Conflict);
@@ -1339,17 +1339,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task AssertStateAsync(HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
     {
         Assert.Single(await ListAsync(client));
-        var (giroSide, savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
+        (Entry? giroSide, Entry? savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
         // The list marks the transfer as pending from both sides; the balances tell which side is.
-        var pending = giro.Pending || savings.Pending;
+        bool pending = giro.Pending || savings.Pending;
         Assert.Equal((DateOnly.Parse(giro.Date), -100, pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
         Assert.Equal((giroSide.BookingDate, savingsSide.BookingDate), (giroSide.ValueDate, savingsSide.ValueDate));
         Assert.Equal(
             (DateOnly.Parse(savings.Date), 100, pending),
             (savingsSide.BookingDate, savingsSide.Amount, savingsSide.Pending));
 
-        var overview = await GetOverviewAsync(client);
-        var (giroBalance, savingsBalance) = (giro.Pending ? 0 : -100, savings.Pending ? 0 : 100);
+        Overview overview = await GetOverviewAsync(client);
+        (int giroBalance, int savingsBalance) = (giro.Pending ? 0 : -100, savings.Pending ? 0 : 100);
         Assert.Equal([(giroBalance, -100), (savingsBalance, 100)], overview.Accounts.Select(a => (a.Balance, a.ProjectedBalance)));
         Assert.Equal((giroBalance + savingsBalance, 0), (overview.Total, overview.ProjectedTotal));
     }
@@ -1385,7 +1385,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<HttpClient> CreateAccountsAsync()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban);
         await CreateAccountAsync(client, "Sparen", Savings);
         return client;
@@ -1435,7 +1435,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     /// <summary>Also checks that every entry is listed once and that the total agrees.</summary>
     private async Task<Entry[]> ListAsync(HttpClient client, string query = "")
     {
-        var list = (await client.GetFromJsonAsync<EntryList>("/api/transactions" + query, _cancellationToken))!;
+        EntryList list = (await client.GetFromJsonAsync<EntryList>("/api/transactions" + query, _cancellationToken))!;
         Assert.Equal(list.Total, list.Transactions.DistinctBy(entry => entry.Id).Count());
         Assert.Equal(list.Total, list.Transactions.Length);
         return list.Transactions;

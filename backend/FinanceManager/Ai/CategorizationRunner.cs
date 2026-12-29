@@ -104,7 +104,7 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             // uncategorized meanwhile. Within a pass the ids only grow, so it ends even if the AI finds no category.
             do
             {
-                var lastId = 0;
+                int lastId = 0;
                 while (await CategorizeNextAsync(userId, lastId, _stopping.Token) is { } result)
                 {
                     lastId = result.LastId;

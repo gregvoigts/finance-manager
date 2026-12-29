@@ -162,13 +162,13 @@ public static partial class CategorizationPrompt
     private static List<JsonElement>? FindEntries(string text)
     {
         List<JsonElement>? entries = null;
-        var foundEmptyList = false;
+        bool foundEmptyList = false;
         // The lists that are open at the current position, each with the entries found so far.
         var lists = new Stack<List<JsonElement>>();
         ReadOnlySpan<byte> json = Encoding.UTF8.GetBytes(text);
         // The last character that is not white space.
         byte previous = 0;
-        for (var position = 0; position < json.Length; position++)
+        for (int position = 0; position < json.Length; position++)
         {
             switch (json[position])
             {

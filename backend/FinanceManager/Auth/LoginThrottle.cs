@@ -23,7 +23,7 @@ public class LoginThrottle(TimeProvider time)
     {
         lock (_lock)
         {
-            var wait = _block - time.GetElapsedTime(_blockedSince);
+            TimeSpan wait = _block - time.GetElapsedTime(_blockedSince);
             if (wait > TimeSpan.Zero)
             {
                 return wait;

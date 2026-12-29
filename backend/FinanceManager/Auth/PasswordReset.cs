@@ -10,7 +10,7 @@ public static class PasswordReset
     public static async Task<int> RunAsync(AppDbContext db)
     {
         Console.Write($"New password (at least {Passwords.MinLength} characters): ");
-        var password = ReadPassword();
+        string password = ReadPassword();
         if (password.Length < Passwords.MinLength)
         {
             Console.Error.WriteLine("The password is too short. Nothing was changed.");
@@ -49,7 +49,7 @@ public static class PasswordReset
         }
 
         // Console.ReadLine would show the password.
-        var password = "";
+        string password = "";
         while (Console.ReadKey(intercept: true) is { Key: not ConsoleKey.Enter } key)
         {
             if (key.Key != ConsoleKey.Backspace)

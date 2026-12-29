@@ -72,14 +72,14 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Repeated_and_overlapping_rows_are_added_once_and_identical_purchases_are_kept()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var coffee = Out("10.12.26", "Café", "-3,50");
-        var rent = Out("01.12.26", "Vermieter", "-800");
+        HttpClient client = await app.LogInAsNewUserAsync();
+        string coffee = Out("10.12.26", "Café", "-3,50");
+        string rent = Out("01.12.26", "Vermieter", "-800");
 
         Assert.Equal(new ImportResult(null, "Giro", 2, 0), await ImportAsync(client, Create("10.12.2026", "100", coffee, rent), "Giro"));
         Assert.Equal(new ImportResult(null, "Giro", 0, 2), await ImportAsync(client, Create("10.12.2026", "100", coffee, rent)));
         // Two identical rows in the file and one in the database add exactly one.
-        var overlapping = Create("15.12.2026", "90", Out("15.12.26", "Kino", "-6,50"), coffee, coffee);
+        byte[] overlapping = Create("15.12.2026", "90", Out("15.12.26", "Kino", "-6,50"), coffee, coffee);
         Assert.Equal(new ImportResult(null, "Giro", 2, 1), await ImportAsync(client, overlapping));
         Assert.Equal(new ImportResult(null, "Giro", 0, 3), await ImportAsync(client, overlapping));
 
@@ -89,12 +89,12 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Every_column_except_the_status_distinguishes_rows()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var original = Out("10.12.26", "Café", "-3,50");
+        HttpClient client = await app.LogInAsNewUserAsync();
+        string original = Out("10.12.26", "Café", "-3,50");
         await ImportAsync(client, Create("10.12.2026", "100", original), "Giro");
 
-        var count = original.Split(';').Length;
-        for (var column = 0; column < count; column++)
+        int count = original.Split(';').Length;
+        for (int column = 0; column < count; column++)
         {
             if (column is 2 or 6)
             {
@@ -102,14 +102,14 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
                 continue;
             }
 
-            var fields = original.Split(';');
+            string[] fields = original.Split(';');
             fields[column] = column switch
             {
                 0 or 1 => "\"09.12.26\"",
                 8 => "\"-3,51\"",
                 _ => "\"anders\"",
             };
-            var result = await ImportAsync(client, Create("10.12.2026", "100", string.Join(';', fields)));
+            ImportResult result = await ImportAsync(client, Create("10.12.2026", "100", string.Join(';', fields)));
             Assert.Equal((column, 1, 0), (column, result.New, result.AlreadyKnown));
         }
     }
@@ -117,10 +117,10 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Simultaneous_imports_create_one_account_and_no_duplicates()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"), Out("20.12.26", "Kino", "-9"));
+        HttpClient client = await app.LogInAsNewUserAsync();
+        byte[] file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"), Out("20.12.26", "Kino", "-9"));
 
-        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => ImportAsync(client, file, "Giro")));
+        ImportResult[] results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => ImportAsync(client, file, "Giro")));
 
         Assert.Single(results, new ImportResult(null, "Giro", 2, 0));
         Assert.Equal(9, results.Count(result => result == new ImportResult(null, "Giro", 0, 2)));
@@ -131,9 +131,9 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Invalid_row_rejects_the_whole_file()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create("01.12.2026", "100"), "Giro");
-        var valid = Out("21.12.26", "Bäckerei", "-27");
+        string valid = Out("21.12.26", "Bäckerei", "-27");
 
         Assert.StartsWith("Zeile 7: ", await RefusedAsync(Create("22.12.2026", "1", valid, Out("20.12.26", "Kino", "9"))));
         Assert.StartsWith("Zeile 7: ", await RefusedAsync(
@@ -144,7 +144,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
 
         async Task<string> RefusedAsync(byte[] file)
         {
-            var response = await PostStatementAsync(client, file);
+            HttpResponseMessage response = await PostStatementAsync(client, file);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             return await GetProblemAsync(response);
         }
@@ -153,14 +153,14 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Missing_and_oversized_files_are_refused_in_german()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
 
-        var tooLarge = await PostStatementAsync(client, new byte[5 * 1024 * 1024 + 1]);
+        HttpResponseMessage tooLarge = await PostStatementAsync(client, new byte[5 * 1024 * 1024 + 1]);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
         Assert.Contains("größer als 5 MB", await GetProblemAsync(tooLarge));
 
         using var form = new MultipartFormDataContent { { new StringContent("Giro"), "accountName" } };
-        var missing = await client.PostAsync("/api/import", form, _cancellationToken);
+        HttpResponseMessage missing = await client.PostAsync("/api/import", form, _cancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.Contains("Umsatzliste", await GetProblemAsync(missing));
     }
@@ -168,7 +168,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Balance_is_calculated_forward_and_backward_from_the_newest_reported_one()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(
             client,
             Create("20.12.2026", "100", Out("20.12.26", "A", "-10"), Out("15.12.26", "B", "-20"), In("10.12.26", "C", "50")),
@@ -188,15 +188,15 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(100, await BalanceOnAsync("2026-12-21"));
         Assert.Equal(95, await BalanceOnAsync("2026-12-22"));
         Assert.Equal(81, await BalanceOnAsync("2026-12-07"));
-        var latest = await GetOverviewAsync(client);
+        Overview latest = await GetOverviewAsync(client);
         Assert.Equal(95, latest.Total);
-        var account = latest.Accounts.Single();
+        Account account = latest.Accounts.Single();
         Assert.Equal((95, new DateOnly(2026, 12, 22)), (account.Balance, account.BalanceDate));
         Assert.Equal((100, new DateOnly(2026, 12, 20)), (account.ReportedBalance, account.ReportedDate));
 
         async Task<decimal> BalanceOnAsync(string date)
         {
-            var overview = await GetOverviewAsync(client, $"?date={date}");
+            Overview overview = await GetOverviewAsync(client, $"?date={date}");
             Assert.Equal(DateOnly.Parse(date), overview.Accounts.Single().BalanceDate);
             return overview.Total;
         }
@@ -205,13 +205,13 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Transactions_can_be_searched_and_filtered()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(
             client,
             Create("20.12.2026", "0", Out("20.12.26", "Bäckerei Korn", "-1", "100% Dinkel"), Out("10.12.26", "Kino", "-2", "Abend")),
             "Giro");
         await ImportAsync(client, CreateFor("DE75512108001245126199", "20.12.2026", "0", In("15.12.26", "Bank", "3", "Zinsen")), "Sparen");
-        var savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Id;
+        int savings = (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Id;
 
         Assert.Equal(["Bäckerei Korn", "Bank", "Kino"], await FindAsync(""));
         Assert.Equal(["Bäckerei Korn"], await FindAsync("?search=" + Uri.EscapeDataString(" BÄCKEREI ")));
@@ -224,7 +224,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Bäckerei Korn", "Bank"], await FindAsync("?from=2026-12-15"));
         Assert.Empty(await FindAsync($"?accountId={savings}&search=kino"));
 
-        var page = await ListAsync(client, "?limit=2");
+        TransactionList page = await ListAsync(client, "?limit=2");
         Assert.Equal((2, 3), (page.Transactions.Length, page.Total));
 
         async Task<string[]> FindAsync(string query) =>
@@ -234,11 +234,11 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Users_do_not_share_imported_data()
     {
-        var file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"));
-        var owner = await app.LogInAsNewUserAsync();
+        byte[] file = Create("22.12.2026", "1", Out("21.12.26", "Bäckerei", "-27"));
+        HttpClient owner = await app.LogInAsNewUserAsync();
         await ImportAsync(owner, file, "Giro");
-        var accountId = (await GetOverviewAsync(owner)).Accounts.Single().Id;
-        var other = await app.LogInAsNewUserAsync();
+        int accountId = (await GetOverviewAsync(owner)).Accounts.Single().Id;
+        HttpClient other = await app.LogInAsNewUserAsync();
 
         Assert.Equal(0, (await ListAsync(other)).Total);
         Assert.Equal(0, (await ListAsync(other, $"?accountId={accountId}")).Total);
@@ -246,7 +246,7 @@ public class ImportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(new ImportResult(null, "Meins", 1, 0), await ImportAsync(other, file, "Meins"));
         Assert.Equal(1, (await ListAsync(owner)).Total);
 
-        var anonymous = app.CreateClient();
+        HttpClient anonymous = app.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostStatementAsync(anonymous, file)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/transactions", _cancellationToken)).StatusCode);
     }

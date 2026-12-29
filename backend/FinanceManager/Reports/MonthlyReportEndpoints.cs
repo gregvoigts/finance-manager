@@ -134,7 +134,7 @@ public static class MonthlyReportEndpoints
     /// <returns>Twelve sums from January to December, zero for a month without amounts.</returns>
     private static decimal[] ByMonth(IEnumerable<(int Month, decimal Amount)> amounts)
     {
-        var months = new decimal[12];
+        decimal[] months = new decimal[12];
         foreach ((int month, decimal amount) in amounts)
         {
             months[month - 1] += amount;

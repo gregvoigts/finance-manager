@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -26,16 +27,16 @@ public class LoginThrottleTests(AppFixture app) : IClassFixture<AppFixture>
     {
         await app.CreateLoggedInClientAsync();
         var clock = new ManualClock();
-        await using var clockedApp = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        await using WebApplicationFactory<Program> clockedApp = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddSingleton<TimeProvider>(clock)));
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => LogInAsync($"wrong password {i}")));
+        HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => LogInAsync($"wrong password {i}")));
 
         Assert.Equal(5, responses.Count(r => r.StatusCode == HttpStatusCode.Unauthorized));
         Assert.Equal(45, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
 
         clock.Advance(TimeSpan.FromSeconds(0.9));
-        var blocked = await LogInAsync(AppFixture.Password);
+        HttpResponseMessage blocked = await LogInAsync(AppFixture.Password);
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(1), blocked.Headers.RetryAfter!.Delta);
 

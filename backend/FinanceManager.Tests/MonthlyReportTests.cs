@@ -327,7 +327,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         async Task AssertRowAsync(string filters, decimal[] months, decimal total)
         {
             await AssertAmountAsync(filters, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), total);
-            for (var month = 0; month < 12; month++)
+            for (int month = 0; month < 12; month++)
             {
                 DateOnly first = new DateOnly(2026, 1, 1).AddMonths(month);
                 await AssertAmountAsync(filters, first, first.AddMonths(1).AddDays(-1), months[month]);

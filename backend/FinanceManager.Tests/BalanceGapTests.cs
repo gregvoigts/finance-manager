@@ -22,10 +22,10 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Gap_is_shown_until_the_missing_movements_are_imported()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban, 100, "2026-12-01");
 
-        var incomplete = Create("20.12.2026", "50", Out("15.12.26", "Kino", "-20"));
+        byte[] incomplete = Create("20.12.2026", "50", Out("15.12.26", "Kino", "-20"));
         Gap[] expected = [new(Day(1), Day(20), -30)];
         Assert.Equal(expected, await ImportAsync(client, incomplete));
         Assert.Equal(expected, await GetGapsAsync(client, "Giro"));
@@ -38,7 +38,7 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Balances_entered_by_hand_are_compared_in_pairs_at_the_end_of_their_days()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban, 0, "2026-12-01");
         // Not in the order of their dates.
         await ReportBalanceAsync(client, "Giro", 25, 130.01m);
@@ -58,7 +58,7 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Transfer_closes_or_causes_a_gap_on_the_other_account()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban, 0, "2026-12-01");
         await CreateAccountAsync(client, "Sparen", Savings, 0, "2026-12-01");
         await ReportBalanceAsync(client, "Sparen", 20, 100);

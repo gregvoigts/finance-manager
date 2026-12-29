@@ -43,7 +43,7 @@ public static partial class StatementParser
     /// <exception cref="InvalidStatementException">Any part of the file is invalid.</exception>
     public static Statement Parse(byte[] file)
     {
-        using var lines = ReadCsv(Decode(file)).GetEnumerator();
+        using IEnumerator<(int Line, string[] Fields)> lines = ReadCsv(Decode(file)).GetEnumerator();
 
         if (NextHeader(1) is not [_, var iban] || !Account.IsValidIban(iban = Account.NormalizeIban(iban)))
         {
@@ -104,16 +104,16 @@ public static partial class StatementParser
             throw Invalid($"Erwartet werden {Columns.Length} Spalten, gefunden wurden {fields.Length}.");
         }
 
-        var bookingDate = ParseDate(booked, "dd.MM.yy") ?? throw Invalid($"Das Buchungsdatum „{booked}“ ist ungültig.");
-        var valueDate = ParseDate(valued, "dd.MM.yy") ?? throw Invalid($"Die Wertstellung „{valued}“ ist ungültig.");
-        var pending = status switch
+        DateOnly bookingDate = ParseDate(booked, "dd.MM.yy") ?? throw Invalid($"Das Buchungsdatum „{booked}“ ist ungültig.");
+        DateOnly valueDate = ParseDate(valued, "dd.MM.yy") ?? throw Invalid($"Die Wertstellung „{valued}“ ist ungültig.");
+        bool pending = status switch
         {
             "Gebucht" => false,
             "Vorgemerkt" => true,
             _ => throw Invalid($"Der Status „{status}“ ist unbekannt."),
         };
-        var amount = ParseAmount(amountText) ?? throw Invalid($"Der Betrag „{amountText}“ ist ungültig.");
-        var counterparty = type switch
+        decimal amount = ParseAmount(amountText) ?? throw Invalid($"Der Betrag „{amountText}“ ist ungültig.");
+        string counterparty = type switch
         {
             "Eingang" when amount >= 0 => payer,
             "Ausgang" when amount <= 0 => payee,
@@ -130,7 +130,7 @@ public static partial class StatementParser
     {
         try
         {
-            var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(file);
+            string text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(file);
             // Postgres cannot store null characters.
             if (!text.Contains('\0'))
             {
@@ -147,13 +147,13 @@ public static partial class StatementParser
     /// <summary>Returns each record with the number of its first line, because quoted values may contain line breaks.</summary>
     private static IEnumerable<(int Line, string[] Fields)> ReadCsv(string text)
     {
-        var line = 1;
-        var firstLine = 1;
-        var position = 0;
+        int line = 1;
+        int firstLine = 1;
+        int position = 0;
         var fields = new List<string>();
         while (position < text.Length || fields.Count > 0)
         {
-            var match = Field().Match(text, position);
+            Match match = Field().Match(text, position);
             if (!match.Success)
             {
                 throw new InvalidStatementException(firstLine, "Die Anführungszeichen sind fehlerhaft.");
@@ -174,7 +174,7 @@ public static partial class StatementParser
     }
 
     private static DateOnly? ParseDate(string text, string format) =>
-        DateOnly.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
+        DateOnly.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date) ? date : null;
 
     private static decimal? ParseAmount(string text) => GermanAmount().IsMatch(text)
         ? decimal.Parse(text.Replace(".", "").Replace(',', '.'), CultureInfo.InvariantCulture)

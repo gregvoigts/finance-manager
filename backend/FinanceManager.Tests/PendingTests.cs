@@ -28,7 +28,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Pending_movements_count_only_toward_the_projected_balance_and_can_be_filtered()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create(
             "20.12.2026", "100",
             Out("21.12.26", "Kino", "-9", status: Pending),
@@ -37,7 +37,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
         await ImportAsync(client, CreateFor(
             "DE75512108001245126199", "20.12.2026", "50", In("20.12.26", "Bank", "1", status: Pending)));
 
-        var overview = await GetOverviewAsync(client);
+        Overview overview = await GetOverviewAsync(client);
         Assert.Equal((150, 112), (overview.Total, overview.ProjectedTotal));
         Assert.Equal([(100, 61), (50, 51)], overview.Accounts.Select(account => (account.Balance, account.ProjectedBalance)));
         Assert.All(overview.Accounts, account => Assert.Equal(new DateOnly(2026, 12, 20), account.BalanceDate));
@@ -55,26 +55,26 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Same_row_becomes_booked_but_never_pending_again()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var pending = Create("20.12.2026", "100", Out("18.12.26", "Kino", "-9", status: Pending));
-        var booked = Create("20.12.2026", "91", Out("18.12.26", "Kino", "-9"));
+        HttpClient client = await app.LogInAsNewUserAsync();
+        byte[] pending = Create("20.12.2026", "100", Out("18.12.26", "Kino", "-9", status: Pending));
+        byte[] booked = Create("20.12.2026", "91", Out("18.12.26", "Kino", "-9"));
 
         Assert.Equal((1, 0, 0, 0, 0), (await ImportAsync(client, pending)).Counts);
-        var id = (await ListAsync(client)).Single().Id;
+        int id = (await ListAsync(client)).Single().Id;
         Assert.Equal((0, 1, 0, 0, 0), (await ImportAsync(client, pending)).Counts);
         Assert.Equal((0, 0, 1, 0, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal((0, 1, 0, 0, 0), (await ImportAsync(client, pending)).Counts);
 
-        var movement = (await ListAsync(client)).Single();
+        Transaction movement = (await ListAsync(client)).Single();
         Assert.Equal((id, false), (movement.Id, movement.Pending));
     }
 
     [Fact]
     public async Task Identical_rows_of_different_status_keep_their_own()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var booked = Out("18.12.26", "Kino", "-9");
-        var pending = Out("18.12.26", "Kino", "-9", status: Pending);
+        HttpClient client = await app.LogInAsNewUserAsync();
+        string booked = Out("18.12.26", "Kino", "-9");
+        string pending = Out("18.12.26", "Kino", "-9", status: Pending);
 
         await ImportAsync(client, Create("20.12.2026", "100", booked, pending));
         Assert.Equal((0, 2, 0, 0, 0), (await ImportAsync(client, Create("20.12.2026", "100", pending, booked))).Counts);
@@ -87,17 +87,17 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Pending_movement_is_updated_by_a_row_with_changed_date_and_text()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create("05.12.2026", "100", Out("05.12.26", "KINO", "-9", "Karte", Pending)));
-        var id = (await ListAsync(client)).Single().Id;
+        int id = (await ListAsync(client)).Single().Id;
 
         // First only the announcement changes, then it is booked exactly 10 days later.
-        var changed = Create("08.12.2026", "100", Out("08.12.26", "Kino", "-9", "Karte 1", Pending));
+        byte[] changed = Create("08.12.2026", "100", Out("08.12.26", "Kino", "-9", "Karte 1", Pending));
         Assert.Equal((0, 1, 0, 0, 0), (await ImportAsync(client, changed)).Counts);
         Assert.Equal(
             new Transaction(id, new DateOnly(2026, 12, 8), "Kino", "Karte 1", -9, true), (await ListAsync(client)).Single());
 
-        var booked = Create("18.12.2026", "91", Out("18.12.26", "Kino GmbH", "-9", "Karte 2"));
+        byte[] booked = Create("18.12.2026", "91", Out("18.12.26", "Kino GmbH", "-9", "Karte 2"));
         Assert.Equal((0, 0, 1, 0, 0), (await ImportAsync(client, booked)).Counts);
         Assert.Equal(
             new Transaction(id, new DateOnly(2026, 12, 18), "Kino GmbH", "Karte 2", -9, false),
@@ -108,7 +108,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Pending_movement_is_not_updated_by_a_row_that_differs_too_much()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         // The period ends before the pending movement, so that nothing is dropped.
         await ImportAsync(client, Create("01.12.2026", "100", Out("05.12.26", "Kino", "-9", status: Pending)));
 
@@ -126,13 +126,13 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Competing_candidates_are_resolved_by_name_and_then_by_nearest_date()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create(
             "10.12.2026", "100",
             Out("01.12.26", "Kino", "-9", "weit", Pending),
             Out("06.12.26", "Kino", "-9", "nah", Pending),
             Out("09.12.26", "Theater", "-9", "anderer Name", Pending)));
-        var ids = (await ListAsync(client)).ToDictionary(movement => movement.Purpose, movement => movement.Id);
+        Dictionary<string, int> ids = (await ListAsync(client)).ToDictionary(movement => movement.Purpose, movement => movement.Id);
 
         // The first row alone would take "nah", but the second one is nearer to it.
         Assert.Equal((0, 0, 3, 0, 0), (await ImportAsync(client, Create(
@@ -150,7 +150,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Pending_movement_missing_from_a_newer_statement_is_dropped_if_the_period_covers_it()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create(
             "20.12.2026", "100",
             Out("30.11.26", "Vor dem Zeitraum", "-1", status: Pending),
@@ -161,7 +161,7 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
             Out("10.12.26", "Text geändert", "-6", "alt", Pending),
             Out("10.12.26", "Gebucht", "-7")));
 
-        var summary = await ImportAsync(client, CreateForPeriod(
+        Summary summary = await ImportAsync(client, CreateForPeriod(
             "01.12.2026 - 21.12.2026", Iban, "21.12.2026", "100",
             Out("10.12.26", "Noch da", "-5", status: Pending),
             Out("12.12.26", "Text geändert", "-6", "neu", Pending)));
@@ -181,14 +181,14 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Late_imported_old_statement_adds_booked_rows_but_skips_pending_ones_and_drops_nothing()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create(
             "20.12.2026", "100",
             Out("14.12.26", "Kino", "-9", "neuer Text"),
             Out("10.12.26", "Hotel", "-50", status: Pending),
             Out("11.12.26", "Tankstelle", "-30", "Vormerkung", Pending)));
 
-        var old = Create(
+        byte[] old = Create(
             "15.12.2026", "120",
             Out("12.12.26", "Kino", "-9", "alter Text", Pending),
             Out("12.12.26", "Hotel", "-50", "geändert", Pending),
@@ -208,14 +208,14 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Late_imported_old_statement_books_only_movements_that_were_pending_by_its_balance_date()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create(
             "20.12.2026", "100",
             Out("15.12.26", "Hotel", "-50", "angekündigt", Pending),
             Out("16.12.26", "Kino", "-9", "neuer Einkauf", Pending)));
 
         // The bank cannot have booked a purchase by December 15 that was made after that day.
-        var old = Create(
+        byte[] old = Create(
             "15.12.2026", "120", Out("14.12.26", "Hotel", "-50", "gebucht"), Out("14.12.26", "Kino", "-9", "alter Einkauf"));
         Assert.Equal((1, 0, 1, 0, 0), (await ImportAsync(client, old)).Counts);
         Assert.Equal((0, 2, 0, 0, 0), (await ImportAsync(client, old)).Counts);
@@ -228,14 +228,14 @@ public class PendingTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Balance_entered_by_hand_and_second_export_of_the_same_day_do_not_make_a_statement_old()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await ImportAsync(client, Create("18.12.2026", "100", Out("18.12.26", "Kino", "-9", status: Pending)));
-        var id = (await GetOverviewAsync(client)).Accounts.Single().Id;
+        int id = (await GetOverviewAsync(client)).Accounts.Single().Id;
         (await PostBalanceAsync(client, id, 100, "2026-12-22")).EnsureSuccessStatusCode();
 
-        var newer = Create("20.12.2026", "100", Out("19.12.26", "Hotel", "-50", status: Pending));
+        byte[] newer = Create("20.12.2026", "100", Out("19.12.26", "Hotel", "-50", status: Pending));
         Assert.Equal((1, 0, 0, 0, 1), (await ImportAsync(client, newer)).Counts);
-        var sameDay = Create("20.12.2026", "100", Out("20.12.26", "Tankstelle", "-30", status: Pending));
+        byte[] sameDay = Create("20.12.2026", "100", Out("20.12.26", "Tankstelle", "-30", status: Pending));
         Assert.Equal((1, 0, 0, 0, 1), (await ImportAsync(client, sameDay)).Counts);
         Assert.Equal("Tankstelle", (await ListAsync(client)).Single().Counterparty);
     }

@@ -12,13 +12,13 @@ public class StatementParserTests
     [InlineData(true)]
     public void Statement_is_read_with_and_without_bom(bool bom)
     {
-        var file = Create(
+        byte[] file = Create(
             "22.12.2026",
             "-1.200,55",
             Out("21.12.26", "Bäckerei \"Korn; Mehl\"", "-27", "Brot\nund Brötchen"),
             In("01.12.26", "Beispiel GmbH", "2.500,5", status: "Vorgemerkt"));
 
-        var statement = StatementParser.Parse(bom ? [.. Encoding.UTF8.Preamble, .. file] : file);
+        Statement statement = StatementParser.Parse(bom ? [.. Encoding.UTF8.Preamble, .. file] : file);
 
         Assert.Equal(Iban, statement.Iban);
         Assert.Equal((new DateOnly(2026, 9, 1), new DateOnly(2026, 12, 22)), (statement.From, statement.To));
@@ -49,7 +49,7 @@ public class StatementParserTests
     [InlineData("0,00", "0")]
     public void German_amounts_are_read(string amount, string expected)
     {
-        var statement = StatementParser.Parse(Create("22.12.2026", "0", In("21.12.26", "X", amount)));
+        Statement statement = StatementParser.Parse(Create("22.12.2026", "0", In("21.12.26", "X", amount)));
 
         Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), statement.Rows.Single().Amount);
     }
@@ -69,9 +69,9 @@ public class StatementParserTests
     public void Invalid_row_is_named_with_its_line(
         string type, string amount, string reason, string date = "01.12.26", string status = "Gebucht")
     {
-        var file = Create("22.12.2026", "0", Out("21.12.26", "X", "-1"), Row(date, status, "A", "B", "C", type, amount));
+        byte[] file = Create("22.12.2026", "0", Out("21.12.26", "X", "-1"), Row(date, status, "A", "B", "C", type, amount));
 
-        var error = Assert.Throws<InvalidStatementException>(() => StatementParser.Parse(file));
+        InvalidStatementException error = Assert.Throws<InvalidStatementException>(() => StatementParser.Parse(file));
 
         Assert.StartsWith("Zeile 7: ", error.Message);
         Assert.Contains(reason, error.Message);
@@ -91,10 +91,10 @@ public class StatementParserTests
     [InlineData(6, "\"21.12.26")]
     public void Invalid_structure_is_named_with_its_line(int line, string replacement)
     {
-        var lines = Encoding.UTF8.GetString(Create("22.12.2026", "0", Out("21.12.26", "X", "-1"))).Split('\n');
+        string[] lines = Encoding.UTF8.GetString(Create("22.12.2026", "0", Out("21.12.26", "X", "-1"))).Split('\n');
         lines[line - 1] = replacement;
 
-        var error = Assert.Throws<InvalidStatementException>(
+        InvalidStatementException error = Assert.Throws<InvalidStatementException>(
             () => StatementParser.Parse(Encoding.UTF8.GetBytes(string.Join("\r\n", lines))));
 
         Assert.StartsWith($"Zeile {line}: ", error.Message);

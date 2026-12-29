@@ -166,7 +166,7 @@ public static class ImportEndpoints
             db.Movements.Remove(side.Movement);
         }
 
-        var newlyBooked = 0;
+        int newlyBooked = 0;
         // A booked movement is final and never becomes pending again.
         foreach ((StatementRow row, MovementSide side) in matcher.Matches
             .Where(match => match.Side.Pending || match.Side.Original is null))
@@ -210,7 +210,7 @@ public static class ImportEndpoints
     private static (int Transactions, int Transfers) AddNew(
         AppDbContext db, Account account, List<StatementRow> rows, Dictionary<string, Account> accounts)
     {
-        var transfers = 0;
+        int transfers = 0;
         foreach (StatementRow row in rows)
         {
             var side = new MovementSide { Account = account, Counterparty = "", CounterpartyIban = "", Purpose = "" };

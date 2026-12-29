@@ -91,7 +91,7 @@ public static class AuthEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        var wait = (int)Math.Ceiling(throttle.BeginAttempt().TotalSeconds);
+        int wait = (int)Math.Ceiling(throttle.BeginAttempt().TotalSeconds);
         if (wait > 0)
         {
             context.Response.Headers.RetryAfter = wait.ToString();

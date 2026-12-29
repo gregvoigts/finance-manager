@@ -13,13 +13,13 @@ public class PasswordResetTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Reset_changes_the_admins_password_and_ends_only_their_sessions()
     {
-        var admin = await app.CreateLoggedInClientAsync();
+        HttpClient admin = await app.CreateLoggedInClientAsync();
         await app.AddUserAsync("other");
-        var other = await app.LogInAsync("other");
+        HttpClient other = await app.LogInAsync("other");
 
-        await using (var scope = app.Services.CreateAsyncScope())
+        await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.Equal(AppFixture.AdminName, await PasswordReset.ResetAsync(db, "new password"));
         }
 

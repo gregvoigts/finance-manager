@@ -22,8 +22,8 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task User_sets_replaces_and_removes_a_category()
     {
-        var client = await CreateGiroAsync();
-        var (food, fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
+        HttpClient client = await CreateGiroAsync();
+        (int food, int fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
         await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9", "Film")));
         Assert.Equal((null, null), await DescribeAsync(client, "Film"));
 
@@ -38,8 +38,8 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Category_is_kept_when_a_pending_transaction_is_booked()
     {
-        var client = await CreateGiroAsync();
-        var fun = await CreateCategoryAsync(client, "Freizeit");
+        HttpClient client = await CreateGiroAsync();
+        int fun = await CreateCategoryAsync(client, "Freizeit");
         await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9", "angekündigt", "Vorgemerkt")));
         await CategorizeAsync(client, "angekündigt", fun);
 
@@ -52,15 +52,15 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Deleting_a_category_leaves_its_transactions_uncategorized()
     {
-        var client = await CreateGiroAsync();
-        var (food, fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
-        var cinema = await CreateCategoryAsync(client, "Kino", fun);
+        HttpClient client = await CreateGiroAsync();
+        (int food, int fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
+        int cinema = await CreateCategoryAsync(client, "Kino", fun);
         await ImportAsync(client, Giro(
             Out("10.12.26", "A", "-1", "Brot"), Out("10.12.26", "B", "-2", "Zoo"), Out("10.12.26", "C", "-3", "Film")));
         await CategorizeAsync(client, "Brot", food);
         await CategorizeAsync(client, "Zoo", fun);
         await CategorizeAsync(client, "Film", cinema);
-        var counts = (await ListCategoriesAsync(client)).ToDictionary(c => c.Id, c => c.TransactionCount);
+        Dictionary<int, int> counts = (await ListCategoriesAsync(client)).ToDictionary(c => c.Id, c => c.TransactionCount);
         Assert.Equal((1, 1, 1), (counts[food], counts[fun], counts[cinema]));
 
         (await client.DeleteAsync($"/api/categories/{fun}", _cancellationToken)).EnsureSuccessStatusCode();
@@ -75,8 +75,8 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(false)]
     public async Task Transaction_loses_its_category_when_it_becomes_a_transfer(bool byImport)
     {
-        var client = await CreateGiroAsync();
-        var category = await CreateCategoryAsync(client, "Sparen");
+        HttpClient client = await CreateGiroAsync();
+        int category = await CreateCategoryAsync(client, "Sparen");
         await ImportAsync(client, Giro(ToSavings("Rate"), Out("10.12.26", "Kino", "-9", "Film")));
         await CategorizeAsync(client, "Rate", category);
         await CategorizeAsync(client, "Film", category);
@@ -86,7 +86,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((null, null), await DescribeAsync(client, "Rate"));
         Assert.Equal((category, "User"), await DescribeAsync(client, "Film"));
 
-        var transfer = (await ListAsync(client)).Single(entry => entry.TransferAccountName is not null);
+        Entry transfer = (await ListAsync(client)).Single(entry => entry.TransferAccountName is not null);
         Assert.Equal(HttpStatusCode.Conflict, (await PutCategoryAsync(client, transfer.Id, category)).StatusCode);
         Assert.Equal((null, null), await DescribeAsync(client, "Rate"));
     }
@@ -95,18 +95,18 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Transaction_categorized_while_it_becomes_a_transfer_has_no_category()
     {
         // Repeated, because the outcome depends on which request comes first.
-        for (var attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            var client = await CreateGiroAsync();
-            var category = await CreateCategoryAsync(client, "Sparen");
+            HttpClient client = await CreateGiroAsync();
+            int category = await CreateCategoryAsync(client, "Sparen");
             await ImportAsync(client, Giro(ToSavings("Rate")));
-            var id = (await ListAsync(client)).Single().Id;
+            int id = (await ListAsync(client)).Single().Id;
 
-            var categorize = PutCategoryAsync(client, id, category);
+            Task<HttpResponseMessage> categorize = PutCategoryAsync(client, id, category);
             await Task.WhenAll(categorize, ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"), "Neu"));
 
             Assert.Contains((await categorize).StatusCode, new[] { HttpStatusCode.NoContent, HttpStatusCode.Conflict });
-            var transfer = (await ListAsync(client)).Single();
+            Entry transfer = (await ListAsync(client)).Single();
             Assert.NotNull(transfer.TransferAccountName);
             Assert.Null(transfer.CategoryId);
             Assert.Null(transfer.CategorizedBy);
@@ -146,14 +146,14 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Another_users_categories_and_transactions_are_out_of_reach()
     {
-        var owner = await CreateGiroAsync();
-        var foreignCategory = await CreateCategoryAsync(owner, "Privat");
+        HttpClient owner = await CreateGiroAsync();
+        int foreignCategory = await CreateCategoryAsync(owner, "Privat");
         await ImportAsync(owner, Giro(Out("10.12.26", "Kino", "-9", "Film")));
-        var foreignId = (await ListAsync(owner)).Single().Id;
-        var client = await CreateGiroAsync();
-        var ownCategory = await CreateCategoryAsync(client, "Eigene");
+        int foreignId = (await ListAsync(owner)).Single().Id;
+        HttpClient client = await CreateGiroAsync();
+        int ownCategory = await CreateCategoryAsync(client, "Eigene");
         await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9", "Film")));
-        var ownId = (await ListAsync(client)).Single().Id;
+        int ownId = (await ListAsync(client)).Single().Id;
 
         Assert.Equal(HttpStatusCode.BadRequest, (await PutCategoryAsync(client, ownId, foreignCategory)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await PutCategoryAsync(client, foreignId, ownCategory)).StatusCode);
@@ -169,7 +169,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<HttpClient> CreateGiroAsync()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban);
         return client;
     }
@@ -179,7 +179,7 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<(int?, string?)> DescribeAsync(HttpClient client, string purpose)
     {
-        var entry = (await ListAsync(client)).Single(entry => entry.Purpose == purpose);
+        Entry entry = (await ListAsync(client)).Single(entry => entry.Purpose == purpose);
         return (entry.CategoryId, entry.CategorizedBy);
     }
 

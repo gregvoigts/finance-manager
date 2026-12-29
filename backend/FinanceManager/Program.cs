@@ -8,18 +8,18 @@ using FinanceManager.Reports;
 using FinanceManager.Transactions;
 using Microsoft.EntityFrameworkCore;
 
-var builder = WebApplication.CreateBuilder(args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Database")));
 builder.Services.AddSessions();
 builder.Services.AddAi();
 
-var app = builder.Build();
+WebApplication app = builder.Build();
 
-await using (var scope = app.Services.CreateAsyncScope())
+await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
 {
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     if (args is ["reset-password"])
     {
         return await PasswordReset.RunAsync(db);
@@ -33,7 +33,7 @@ app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 
-var api = app.MapGroup("/api");
+RouteGroupBuilder api = app.MapGroup("/api");
 api.MapAuth();
 api.MapAiSettings();
 api.MapAiCategorization();
