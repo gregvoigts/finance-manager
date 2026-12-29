@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace FinanceManager.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261229211520_TransactionsPerRequest")]
-    partial class TransactionsPerRequest
+    [Migration("20261229211409_CategoryIcons")]
+    partial class CategoryIcons
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -99,9 +99,6 @@ namespace FinanceManager.Data.Migrations
                     b.Property<int>("TimeLimitMinutes")
                         .HasColumnType("integer");
 
-                    b.Property<int>("TransactionsPerRequest")
-                        .HasColumnType("integer");
-
                     b.Property<string>("Url")
                         .IsRequired()
                         .HasColumnType("text");
@@ -118,6 +115,10 @@ namespace FinanceManager.Data.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("Name")
                         .IsRequired()

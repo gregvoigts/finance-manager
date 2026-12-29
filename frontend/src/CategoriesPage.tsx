@@ -1,7 +1,21 @@
-import { Alert, Button, Flex, Group, Loader, Modal, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import {
+  Alert,
+  Button,
+  Flex,
+  Group,
+  Loader,
+  Modal,
+  Select,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 import { api } from './api'
 import { categoryOptions, useCategories, type Category } from './categories'
+import { CategoryIcon, categoryIconChoices } from './categoryIcons'
 
 /**
  * Lists the categories beside a form that creates or edits one.
@@ -45,7 +59,10 @@ export function CategoriesPage() {
                           fw={category.parentId === null ? 600 : undefined}
                           c={category.parentId === null ? undefined : 'dimmed'}
                         >
-                          {category.name}
+                          <Group gap={10} wrap="nowrap">
+                            <CategoryIcon name={category.icon} />
+                            {category.name}
+                          </Group>
                         </Table.Th>
                         <Table.Td py={5} className="amount">
                           {categories
@@ -122,6 +139,7 @@ interface CategoryFormProps {
  */
 function CategoryForm({ category, categories, onClose, onSaved }: CategoryFormProps) {
   const [name, setName] = useState(category?.name ?? '')
+  const [icon, setIcon] = useState(category?.icon ?? null)
   const [parentId, setParentId] = useState(category?.parentId ? String(category.parentId) : null)
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -137,10 +155,11 @@ function CategoryForm({ category, categories, onClose, onSaved }: CategoryFormPr
     setBusy(true)
     setError(undefined)
     try {
-      const body = { name, parentId: parentId ? Number(parentId) : null }
+      const body = { name, icon, parentId: parentId ? Number(parentId) : null }
       await (category ? api(`/categories/${category.id}`, 'PUT', body) : api('/categories', 'POST', body))
       await onSaved()
       setName('')
+      setIcon(null)
       setParentId(null)
       onClose()
     } catch (e) {
@@ -165,6 +184,7 @@ function CategoryForm({ category, categories, onClose, onSaved }: CategoryFormPr
         // On narrow screens the form is far below the button that opens it.
         autoFocus={category !== undefined}
       />
+      <IconGrid value={icon} onChange={setIcon} />
       <Select
         label="Übergeordnete Kategorie"
         description={hasChildren && 'Nicht möglich, solange die Kategorie selbst Unterkategorien hat.'}
@@ -185,6 +205,42 @@ function CategoryForm({ category, categories, onClose, onSaved }: CategoryFormPr
         </Button>
       )}
     </Stack>
+  )
+}
+
+/** The selection of an {@link IconGrid}. */
+interface IconGridProps {
+  /** The stored name of the selected icon. Null, or a name that is not offered, selects none. */
+  value: string | null
+  /** Receives the name of the icon that the user selects. */
+  onChange: (name: string) => void
+}
+
+/**
+ * The icons to choose from, as radio buttons, so that the arrow keys move the selection. The form cannot be submitted
+ * without one, unless the category already has an icon that is not offered.
+ *
+ * @param props - The selected icon, and what happens when another one is selected.
+ * @returns The group of radio buttons.
+ */
+function IconGrid({ value, onChange }: IconGridProps) {
+  return (
+    <fieldset className="iconGrid">
+      <legend className="mantine-InputWrapper-label">Symbol</legend>
+      {categoryIconChoices.map(({ name, label }) => (
+        <label key={name} title={label}>
+          <input
+            type="radio"
+            name="icon"
+            aria-label={label}
+            checked={name === value}
+            onChange={() => onChange(name)}
+            required={value === null}
+          />
+          <CategoryIcon name={name} size={22} />
+        </label>
+      ))}
+    </fieldset>
   )
 }
 

@@ -63,12 +63,21 @@ public static class TestApi
     public static Task<HttpResponseMessage> PostBalanceAsync(HttpClient client, int accountId, decimal balance, string balanceDate) =>
         client.PostAsJsonAsync($"/api/accounts/{accountId}/balances", new { balance, balanceDate }, CancellationToken);
 
-    /// <summary>Returns the id of the new category.</summary>
-    public static async Task<int> CreateCategoryAsync(HttpClient client, string name, int? parentId = null)
+    /// <summary>Creates a category.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="name">The name, which does not have to be unique.</param>
+    /// <param name="parentId">The id of the parent, or null for the top level.</param>
+    /// <param name="icon">The name of the icon.</param>
+    /// <returns>The id of the new category.</returns>
+    public static async Task<int> CreateCategoryAsync(
+        HttpClient client, string name, int? parentId = null, string icon = "tag")
     {
-        (await client.PostAsJsonAsync("/api/categories", new { name, parentId }, CancellationToken)).EnsureSuccessStatusCode();
+        HttpResponseMessage response = await client.PostAsJsonAsync(
+            "/api/categories", new { name, parentId, icon }, CancellationToken);
+        response.EnsureSuccessStatusCode();
         // Names are not unique, so take the newest.
-        return (await client.GetFromJsonAsync<Category[]>("/api/categories", CancellationToken))!.Max(category => category.Id);
+        Category[]? categories = await client.GetFromJsonAsync<Category[]>("/api/categories", CancellationToken);
+        return categories!.Max(category => category.Id);
     }
 
     public static Task<HttpResponseMessage> PutCategoryAsync(HttpClient client, int transactionId, int? categoryId) =>

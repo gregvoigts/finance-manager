@@ -9,33 +9,53 @@ using static FinanceManager.Tests.TestApi;
 namespace FinanceManager.Tests;
 
 /// <summary>Managing the categories themselves. Further users start without the admin's starter categories.</summary>
+/// <param name="app">The app with its own database.</param>
+/// <param name="postgres">The database server, for a test of the migrations.</param>
 public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFixture<AppFixture>
 {
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
-    private record Category(int Id, string Name, int? ParentId, int TransactionCount);
+    /// <summary>A category in the list.</summary>
+    /// <param name="Id">The category's id.</param>
+    /// <param name="Name">The category's name.</param>
+    /// <param name="Icon">The name of the category's icon.</param>
+    /// <param name="ParentId">The parent's id, or null at the top level.</param>
+    private record Category(int Id, string Name, string Icon, int? ParentId);
 
+    /// <summary>The starter categories with their icons, by name.</summary>
+    private static readonly (string Name, string Icon)[] s_starters =
+    [
+        ("Einkäufe", "shopping-bag"), ("Freizeit", "ticket"), ("Gehalt", "cash"), ("Gesundheit", "heartbeat"),
+        ("Lebensmittel", "shopping-cart"), ("Mobilität", "car"), ("Reisen", "plane"),
+        ("Restaurants", "tools-kitchen-2"), ("Versicherungen", "shield-check"), ("Wohnen", "home"),
+    ];
+
+    /// <summary>Checks the starter categories of the first user, and that they are not created again.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task New_admin_gets_starter_categories_that_do_not_come_back_after_deletion()
     {
-        var client = await app.CreateLoggedInClientAsync();
-        var starters = await ListAsync(client);
-        Assert.InRange(starters.Length, 8, 12);
-        Assert.Superset(
-            new HashSet<string> { "Wohnen", "Lebensmittel", "Mobilität", "Gehalt" }, starters.Select(c => c.Name).ToHashSet());
+        HttpClient client = await app.CreateLoggedInClientAsync();
+        Category[] starters = await ListAsync(client);
+        Assert.Equal(s_starters, starters.Select(category => (category.Name, category.Icon)).Order());
 
-        foreach (var category in starters)
+        foreach (Category category in starters)
         {
-            await AssertStatusAsync(HttpStatusCode.NoContent, client.DeleteAsync($"/api/categories/{category.Id}", _cancellationToken));
+            await AssertStatusAsync(
+                HttpStatusCode.NoContent, client.DeleteAsync($"/api/categories/{category.Id}", _cancellationToken));
         }
 
         Assert.Empty(await ListAsync(await app.CreateLoggedInClientAsync()));
     }
 
+    /// <summary>
+    /// Checks what the migrations give a user from before the categories, and that starting the app again adds nothing.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Migration_gives_an_existing_admin_starter_categories_once()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
+        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql($"{postgres.ConnectionString};Database=test_{Guid.NewGuid():N}").Options;
         await using var db = new AppDbContext(options);
         await db.GetService<IMigrator>().MigrateAsync("Transfers", _cancellationToken);
@@ -44,8 +64,8 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
             _cancellationToken);
 
         await db.Database.MigrateAsync(_cancellationToken);
-        Assert.Equal(
-            Data.Category.StarterNames.Order(), (await db.Categories.Select(c => c.Name).ToListAsync(_cancellationToken)).Order());
+        List<Data.Category> starters = await db.Categories.ToListAsync(_cancellationToken);
+        Assert.Equal(s_starters, starters.Select(category => (category.Name, category.Icon)).Order());
 
         // What every start of the app does.
         await db.Categories.ExecuteDeleteAsync(_cancellationToken);
@@ -73,6 +93,52 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         await AssertStatusAsync(HttpStatusCode.BadRequest, PutAsync(client, home, new string('x', 101)));
         await AssertStatusAsync(HttpStatusCode.NotFound, PutAsync(client, car, "Auto"));
         await AssertStatusAsync(HttpStatusCode.NotFound, client.DeleteAsync($"/api/categories/{car}", _cancellationToken));
+    }
+
+    /// <summary>Checks that an icon is saved, changed and returned, also for subcategories and several times.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Icon_is_saved_changed_and_returned()
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        int home = await CreateCategoryAsync(client, "Wohnen", icon: "home");
+        await CreateCategoryAsync(client, "Miete", home, "tools-kitchen-2");
+        await CreateCategoryAsync(client, "Zweitwohnung", icon: "home");
+        Assert.Equal(["tools-kitchen-2", "home", "home"], (await ListAsync(client)).Select(category => category.Icon));
+
+        await AssertStatusAsync(HttpStatusCode.NoContent, PutAsync(client, home, "Wohnen", icon: "key"));
+        Assert.Equal(["tools-kitchen-2", "key", "home"], (await ListAsync(client)).Select(category => category.Icon));
+    }
+
+    /// <summary>Checks that a category can neither be created with an unusable icon nor changed to it.</summary>
+    /// <param name="icon">The name of the icon, or null for none.</param>
+    /// <param name="message">What the user reads.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData(null, "Bitte wähle ein Symbol.")]
+    [InlineData("", "Bitte wähle ein Symbol.")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Dieses Symbol ist ungültig.")]
+    [InlineData("Home", "Dieses Symbol ist ungültig.")]
+    [InlineData("shopping cart", "Dieses Symbol ist ungültig.")]
+    [InlineData("home-", "Dieses Symbol ist ungültig.")]
+    [InlineData("home\n", "Dieses Symbol ist ungültig.")]
+    [InlineData("<svg>", "Dieses Symbol ist ungültig.")]
+    public async Task Missing_or_malformed_icon_is_refused(string? icon, string message)
+    {
+        HttpClient client = await app.LogInAsNewUserAsync();
+        int home = await CreateCategoryAsync(client, "Wohnen", icon: "home");
+
+        foreach (HttpResponseMessage response in new[]
+        {
+            await PostAsync(client, "Auto", icon: icon), await PutAsync(client, home, "Haus", icon: icon),
+        })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains(message, await response.Content.ReadAsStringAsync(_cancellationToken));
+        }
+
+        Category unchanged = Assert.Single(await ListAsync(client));
+        Assert.Equal(("Wohnen", "home"), (unchanged.Name, unchanged.Icon));
     }
 
     [Fact]
@@ -127,11 +193,26 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         Assert.Equal([(foreign, "Privat", null)], await DescribeAsync(owner));
     }
 
-    private Task<HttpResponseMessage> PostAsync(HttpClient client, string name, int? parentId = null) =>
-        client.PostAsJsonAsync("/api/categories", new { name, parentId }, _cancellationToken);
+    /// <summary>Asks to create a category.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="parentId">The id of the parent, or null for the top level.</param>
+    /// <param name="icon">The name of the icon.</param>
+    /// <returns>The answer, which can be a refusal.</returns>
+    private Task<HttpResponseMessage> PostAsync(
+        HttpClient client, string name, int? parentId = null, string? icon = "tag") =>
+        client.PostAsJsonAsync("/api/categories", new { name, parentId, icon }, _cancellationToken);
 
-    private Task<HttpResponseMessage> PutAsync(HttpClient client, int id, string name, int? parentId = null) =>
-        client.PutAsJsonAsync($"/api/categories/{id}", new { name, parentId }, _cancellationToken);
+    /// <summary>Asks to change a category.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="id">The category's id.</param>
+    /// <param name="name">The new name.</param>
+    /// <param name="parentId">The id of the new parent, or null for the top level.</param>
+    /// <param name="icon">The name of the new icon.</param>
+    /// <returns>The answer, which can be a refusal.</returns>
+    private Task<HttpResponseMessage> PutAsync(
+        HttpClient client, int id, string name, int? parentId = null, string? icon = "tag") =>
+        client.PutAsJsonAsync($"/api/categories/{id}", new { name, parentId, icon }, _cancellationToken);
 
     private async Task<Category[]> ListAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!;
