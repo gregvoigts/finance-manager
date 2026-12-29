@@ -64,7 +64,8 @@ public static partial class CategoryEndpoints
     {
         var category = new Category { UserId = user.GetId(), Name = "", Icon = "" };
         db.Categories.Add(category);
-        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(category.UserId, cancellationToken);
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(
+            category.UserId, cancellationToken);
         if (await ApplyAsync(category, input, db, cancellationToken) is { } problem)
         {
             return problem;
@@ -75,7 +76,7 @@ public static partial class CategoryEndpoints
         return Results.NoContent();
     }
 
-    /// <summary>Sets the name, the icon and the parent; without a parent, the category moves to the top level.</summary>
+    /// <summary>Sets the name, icon and parent; without a parent, the category moves to the top level.</summary>
     /// <param name="id">The category's id.</param>
     /// <param name="input">The new name, icon and parent.</param>
     /// <param name="user">The logged-in user, who owns the category.</param>
@@ -86,7 +87,8 @@ public static partial class CategoryEndpoints
         int id, CategoryInput input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
         int userId = user.GetId();
-        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(
+            userId, cancellationToken);
         Category? category = await db.Categories.SingleOrDefaultAsync(
             candidate => candidate.Id == id && candidate.UserId == userId, cancellationToken);
         if (category is null)
@@ -116,7 +118,8 @@ public static partial class CategoryEndpoints
         int id, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
         int userId = user.GetId();
-        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
+        await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(
+            userId, cancellationToken);
         IQueryable<Category> category = db.Categories
             .Where(candidate => candidate.Id == id && candidate.UserId == userId);
         if (!await category.AnyAsync(cancellationToken))
@@ -142,8 +145,8 @@ public static partial class CategoryEndpoints
     }
 
     /// <summary>
-    /// Checks and sets the name, icon and parent. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>, because
-    /// simultaneous moves could otherwise create a third level together.
+    /// Checks and sets the name, icon and parent. Call it within <see cref="AppDbContext.BeginExclusiveAsync"/>,
+    /// because simultaneous moves could otherwise create a third level together.
     /// </summary>
     /// <param name="category">The category to change. It stays as it is if there is a problem.</param>
     /// <param name="input">The new name, icon and parent.</param>

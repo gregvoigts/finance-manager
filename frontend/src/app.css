@@ -241,6 +241,10 @@ tr:hover > .nameColumn {
   border: none;
 }
 
+.iconGrid legend {
+  padding: 0;
+}
+
 .iconGrid label {
   position: relative;
   display: flex;

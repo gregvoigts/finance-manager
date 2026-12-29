@@ -2,9 +2,11 @@ using System.Security.Claims;
 using FinanceManager.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FinanceManager.Auth;
 
+/// <summary>The endpoints for the setup, logging in and logging out.</summary>
 public static class AuthEndpoints
 {
     private record Credentials(string? Name, string? Password);
@@ -27,10 +29,16 @@ public static class AuthEndpoints
         }).AllowAnonymous();
     }
 
+    /// <summary>Creates the first user with the starter categories and logs in.</summary>
+    /// <param name="credentials">The user's name and password.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="context">The request, whose answer starts the session.</param>
+    /// <param name="cancellationToken">Cancels the setup when the client disconnects.</param>
+    /// <returns>An empty answer, or a problem if the input is refused or there is a user already.</returns>
     private static async Task<IResult> SetUpAsync(
         Credentials credentials, AppDbContext db, HttpContext context, CancellationToken cancellationToken)
     {
-        var name = credentials.Name?.Trim() ?? "";
+        string name = credentials.Name?.Trim() ?? "";
         if (Names.Check(name) is { } problem)
         {
             return problem;
@@ -38,10 +46,11 @@ public static class AuthEndpoints
 
         if (credentials.Password is not { Length: >= Passwords.MinLength } password)
         {
-            return Results.Problem($"Das Passwort muss mindestens {Passwords.MinLength} Zeichen lang sein.", statusCode: 400);
+            return Results.Problem(
+                $"Das Passwort muss mindestens {Passwords.MinLength} Zeichen lang sein.", statusCode: 400);
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         // Makes simultaneous setups wait here, so that each one sees the user created before it.
         await db.Database.ExecuteSqlAsync($"""LOCK TABLE "Users" IN EXCLUSIVE MODE""", cancellationToken);
         if (await db.Users.AnyAsync(cancellationToken))
