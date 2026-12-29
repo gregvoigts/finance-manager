@@ -1,4 +1,5 @@
 import { Alert, Anchor, Badge, Box, Button, Flex, Group, Loader, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
+import { IconDots, IconQuestionMark } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
@@ -217,20 +218,38 @@ function EntryList({ title, link, entries, describe, status }: EntryListProps) {
   )
 }
 
+/** What a segment of the expense bar and its entry in the list of amounts stand for. */
+interface ExpenseGroup {
+  /** The id of the category, since names are not unique, or which other expenses these are. */
+  key: number | 'uncategorized' | 'others'
+  name: string
+  icon: ReactNode
+  /** The expenses in euros, zero or positive. */
+  amount: number
+}
+
 /**
  * Collects what each top-level category cost in a month. A category with a surplus counts as income and costs nothing.
  *
  * @param report - The report of the month's year.
  * @param month - The month from 0 to 11.
- * @returns The positive expenses by category name, which add up to the month's expenses.
+ * @returns The expenses of every category and those without one, which add up to the month's expenses.
  */
-function expensesByCategory(report: Report, month: number) {
-  const expenses = new Map<string, number>()
-  // Names are not unique.
-  const add = (name: string, amount: number) => expenses.set(name, (expenses.get(name) ?? 0) + Math.max(-amount, 0))
-  report.categories.forEach((category) => add(category.name, category.months[month]))
-  add('Ohne Kategorie', report.uncategorizedExpenses?.months[month] ?? 0)
-  return expenses
+function expensesByCategory(report: Report, month: number): ExpenseGroup[] {
+  return [
+    ...report.categories.map((category) => ({
+      key: category.id,
+      name: category.name,
+      icon: <CategoryIcon name={category.icon} />,
+      amount: Math.max(-category.months[month], 0),
+    })),
+    {
+      key: 'uncategorized',
+      name: 'Ohne Kategorie',
+      icon: <IconQuestionMark size={18} aria-hidden="true" style={{ flexShrink: 0 }} />,
+      amount: Math.max(-(report.uncategorizedExpenses?.months[month] ?? 0), 0),
+    },
+  ]
 }
 
 /**
@@ -240,7 +259,7 @@ function expensesByCategory(report: Report, month: number) {
  * @returns The section with two bars to scale and the amounts of the largest categories.
  */
 function MonthSummary({ report, month }: { report: Report; month: number }) {
-  const [highlighted, setHighlighted] = useState<string>()
+  const [highlighted, setHighlighted] = useState<ExpenseGroup['key']>()
   const { data: lastYear } = useApi<Report>(month === 0 ? `/monthly-report?year=${report.year! - 1}` : null)
 
   const names = monthNames('long')
@@ -248,18 +267,29 @@ function MonthSummary({ report, month }: { report: Report; month: number }) {
   const previousReport = month === 0 ? lastYear : report
   const previous = previousReport && expensesByCategory(previousReport, previousMonth)
 
-  const sorted = [...expensesByCategory(report, month)].sort(([, a], [, b]) => b - a)
-  const named = sorted.slice(0, namedCategories).filter(([, amount]) => amount > 0)
-  const others = sorted.slice(namedCategories).reduce((sum, [, amount]) => sum + amount, 0)
-  const segments = named.map(([name, amount]) => ({ name, amount, previous: previous && (previous.get(name) ?? 0) }))
+  const sorted = expensesByCategory(report, month).sort((a, b) => b.amount - a.amount)
+  const segments = sorted.slice(0, namedCategories).filter((group) => group.amount > 0)
+  const namedKeys = new Set(segments.map((group) => group.key))
+  const others = sorted.slice(namedCategories).reduce((sum, group) => sum + group.amount, 0)
   if (others > 0) {
-    const isNamed = new Set(named.map(([name]) => name))
     segments.push({
+      key: 'others',
       name: 'Übrige Kategorien',
+      icon: <IconDots size={18} aria-hidden="true" style={{ flexShrink: 0 }} />,
       amount: others,
-      previous: previous && [...previous].reduce((sum, [name, amount]) => sum + (isNamed.has(name) ? 0 : amount), 0),
     })
   }
+
+  /**
+   * Adds up what a segment's categories cost in the previous month.
+   *
+   * @param key - The key of the segment.
+   * @returns The expenses in euros, or zero while the previous month is not loaded.
+   */
+  const previousAmount = (key: ExpenseGroup['key']) =>
+    (previous ?? [])
+      .filter((group) => (key === 'others' ? !namedKeys.has(group.key) : group.key === key))
+      .reduce((sum, group) => sum + group.amount, 0)
 
   const income = report.income.months[month]
   const expenses = report.expenses.months[month]
@@ -291,32 +321,25 @@ function MonthSummary({ report, month }: { report: Report; month: number }) {
         {/* The amounts follow as text. */}
         <Flex aria-hidden gap={2} h={72} mt={2} fw={650}>
           {segments.map((segment) => (
-            <Flex
-              key={segment.name}
+            <Box
+              key={segment.key}
+              className="barSegment"
               title={`${segment.name}: ${formatMoney(segment.amount)}`}
-              onMouseEnter={() => setHighlighted(segment.name)}
+              onMouseEnter={() => setHighlighted(segment.key)}
               onMouseLeave={() => setHighlighted(undefined)}
               flex={`${segment.amount} 1 0`}
-              miw={0}
-              align="center"
               bg="var(--expense)"
               c="var(--on-expense)"
-              opacity={highlighted === undefined || highlighted === segment.name ? 1 : 0.35}
-              style={{ borderRadius: 6, overflow: 'hidden' }}
+              opacity={highlighted === undefined || highlighted === segment.key ? 1 : 0.35}
             >
-              {/* A name does not fit into a narrower segment. */}
-              {segment.amount / scale > 0.08 && <Box pl={10}>{segment.name}</Box>}
-            </Flex>
+              {segment.icon}
+              <Box mx={6}>{segment.name}</Box>
+            </Box>
           ))}
           {net > 0 && (
-            <Flex
-              flex={`${net} 1 0`}
-              miw={0}
-              align="center"
-              style={{ border: '2px dashed var(--edge)', borderRadius: 6, overflow: 'hidden' }}
-            >
-              {net / scale > 0.08 && <Box pl={14}>Übrig</Box>}
-            </Flex>
+            <Box className="barSegment" flex={`${net} 1 0`} style={{ border: '2px dashed var(--edge)' }}>
+              <Box mx={8}>Übrig</Box>
+            </Box>
           )}
         </Flex>
         <Group justify="space-between">
@@ -326,8 +349,8 @@ function MonthSummary({ report, month }: { report: Report; month: number }) {
       <Box style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '0 40px' }}>
         {segments.map((segment) => (
           <Group
-            key={segment.name}
-            onMouseEnter={() => setHighlighted(segment.name)}
+            key={segment.key}
+            onMouseEnter={() => setHighlighted(segment.key)}
             onMouseLeave={() => setHighlighted(undefined)}
             justify="space-between"
             align="flex-start"
@@ -338,10 +361,13 @@ function MonthSummary({ report, month }: { report: Report; month: number }) {
             style={{ borderBottom: '1px solid var(--line)' }}
           >
             <div>
-              {segment.name}
-              {segment.previous !== undefined && (
+              <Group component="span" gap={6} wrap="nowrap">
+                {segment.icon}
+                {segment.name}
+              </Group>
+              {previous && (
                 <Text size="xs" c="dimmed">
-                  {names[previousMonth]} {formatMoney(segment.previous)}
+                  {names[previousMonth]} {formatMoney(previousAmount(segment.key))}
                 </Text>
               )}
             </div>

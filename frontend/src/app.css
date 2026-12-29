@@ -395,3 +395,28 @@ tr:hover > .nameColumn {
 .detail .mantine-Tabs-tab[data-active] {
   color: var(--mantine-color-anchor);
 }
+
+/*
+ * Shows its children from left to right as far as they fit completely. What does not fit wraps into a second line, which
+ * is cut off, because the empty first item takes up the whole height and keeps the first line even if nothing else fits.
+ */
+.barSegment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+
+.barSegment::before {
+  content: '';
+  height: 100%;
+}
+
+/* Centres an icon of 18 pixels while the segment is narrow. */
+.barSegment > svg {
+  margin-left: clamp(0px, 50% - 9px, 10px);
+}
