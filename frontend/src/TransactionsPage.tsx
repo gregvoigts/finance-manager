@@ -1,5 +1,6 @@
-import { Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Checkbox, Flex, Group, Loader, MultiSelect, Select, Stack, Table, Text, TextInput, Title, UnstyledButton } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
+import { IconSearch } from '@tabler/icons-react'
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accounts'
@@ -257,7 +258,7 @@ export function TransactionsPage() {
    */
   function clickRow(event: MouseEvent<HTMLTableRowElement>, id: number) {
     const target = event.target as Element
-    if (event.currentTarget.contains(target) && !target.closest('button, input')) {
+    if (event.currentTarget.contains(target) && !target.closest('a, button, input')) {
       openEntry(id)
     }
   }
@@ -565,15 +566,20 @@ export function TransactionsPage() {
                       </Table.Td>
                       <Table.Td c="dimmed">{formatDate(transaction.bookingDate)}</Table.Td>
                       <Table.Th scope="row">
-                        <UnstyledButton
-                          id={`entry-${transaction.id}`}
-                          className="rowButton"
-                          aria-label={`${nameOf(transaction)}${transaction.transferAccountName === null ? '' : ` von ${accountsOf(transaction)}`}, ${amountOf(transaction)}, Details`}
-                          aria-expanded={transaction.id === openId}
-                          onClick={() => openEntry(transaction.id)}
-                        >
-                          {nameOf(transaction)}
-                        </UnstyledButton>
+                        <Group gap={4} wrap="nowrap" align="flex-start">
+                          <UnstyledButton
+                            id={`entry-${transaction.id}`}
+                            className="rowButton"
+                            aria-label={`${nameOf(transaction)}${transaction.transferAccountName === null ? '' : ` von ${accountsOf(transaction)}`}, ${amountOf(transaction)}, Details`}
+                            aria-expanded={transaction.id === openId}
+                            onClick={() => openEntry(transaction.id)}
+                          >
+                            {nameOf(transaction)}
+                          </UnstyledButton>
+                          {transaction.transferAccountName === null && transaction.counterparty.trim() && (
+                            <CounterpartySearch counterparty={transaction.counterparty} />
+                          )}
+                        </Group>
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
                           {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
                         </Text>
@@ -686,6 +692,31 @@ function SortableHeading({ column, label, w, className, sortedColumn, ascending,
         {sorted && <span aria-hidden="true">{ascending ? ' ↑' : ' ↓'}</span>}
       </UnstyledButton>
     </Table.Th>
+  )
+}
+
+/**
+ * An icon that searches the web for a counterparty in a new tab. The search engine gets the name only after a click, and
+ * never learns the address of the app.
+ *
+ * @param props - The complete name of the counterparty, which must not be blank.
+ * @returns The link.
+ */
+function CounterpartySearch({ counterparty }: { counterparty: string }) {
+  return (
+    <ActionIcon
+      component="a"
+      href={`https://www.ecosia.org/search?q=${encodeURIComponent(counterparty)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      variant="subtle"
+      color="gray"
+      size={24}
+      my={-1}
+      aria-label={`Im Web nach ${counterparty} suchen, neuer Tab`}
+    >
+      <IconSearch size={16} aria-hidden="true" />
+    </ActionIcon>
   )
 }
 
