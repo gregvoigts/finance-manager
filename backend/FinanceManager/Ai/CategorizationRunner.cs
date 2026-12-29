@@ -1,5 +1,6 @@
 using FinanceManager.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FinanceManager.Ai;
 
@@ -7,12 +8,14 @@ namespace FinanceManager.Ai;
 /// Lets the AI categorize uncategorized transactions in the background, with at most one run per user. The state is
 /// only in memory: a restart ends a run, and the next one continues with what is still uncategorized.
 /// </summary>
-/// <param name="scopes">Creates the services for each transaction.</param>
+/// <param name="scopes">Creates the services for each request to the AI.</param>
 /// <param name="logger">Receives unexpected errors.</param>
 public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<CategorizationRunner> logger) : IHostedService
 {
+    /// <summary>The state of the categorization for one user.</summary>
     private sealed class Run
     {
+        /// <summary>Whether the background task is working, or about to start.</summary>
         public bool Active { get; set; }
 
         /// <summary>Started again while active, so transactions may have been added or become uncategorized.</summary>
@@ -21,20 +24,26 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         /// <summary>Why the last run failed, in German. Null after a successful one.</summary>
         public string? Error { get; set; }
 
+        /// <summary>What to change, in German, if the last run got unreadable answers. Otherwise null.</summary>
+        public string? Hint { get; set; }
+
+        /// <summary>The background task of the last run, which never fails.</summary>
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
+    /// <summary>Canceled when the app shuts down.</summary>
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>By user id. Also the lock for its values.</summary>
     private readonly Dictionary<int, Run> _runs = [];
 
     /// <summary>Returns immediately. An active run is repeated once for what is then uncategorized.</summary>
+    /// <param name="userId">The user whose transactions to categorize.</param>
     public void Start(int userId)
     {
         lock (_runs)
         {
-            if (!_runs.TryGetValue(userId, out var run))
+            if (!_runs.TryGetValue(userId, out Run? run))
             {
                 _runs[userId] = run = new Run();
             }
@@ -52,16 +61,25 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         }
     }
 
-    public (bool Active, string? Error) GetStatus(int userId)
+    /// <summary>Returns the state of the categorization.</summary>
+    /// <param name="userId">The user whose state to return.</param>
+    /// <returns>
+    /// Whether a run is active, why the last finished one failed, and what to change if it got unreadable answers. The
+    /// texts are in German, or null if there is nothing to report.
+    /// </returns>
+    public (bool Active, string? Error, string? Hint) GetStatus(int userId)
     {
         lock (_runs)
         {
-            return _runs.TryGetValue(userId, out var run) ? (run.Active, run.Error) : (false, null);
+            return _runs.TryGetValue(userId, out Run? run) ? (run.Active, run.Error, run.Hint) : (false, null, null);
         }
     }
 
+    /// <inheritdoc/>
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    /// <inheritdoc/>
+    /// <remarks>Cancels all runs and waits for their end.</remarks>
     public Task StopAsync(CancellationToken cancellationToken)
     {
         lock (_runs)
@@ -71,10 +89,14 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         }
     }
 
-    /// <summary>Never throws, because nobody would notice.</summary>
+    /// <summary>Categorizes until nothing is left to ask. Never throws, because nobody would notice.</summary>
+    /// <param name="userId">The user whose transactions to categorize.</param>
+    /// <param name="run">The state to update at the end.</param>
+    /// <returns>A task that ends with the run.</returns>
     private async Task RunAsync(int userId, Run run)
     {
         string? error = null;
+        string? hint = null;
         try
         {
             // Each repeat uses up a trigger and starts at the first transaction, because older ones may have become
@@ -82,9 +104,10 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             do
             {
                 var lastId = 0;
-                while (await CategorizeNextAsync(userId, lastId, _stopping.Token) is { } id)
+                while (await CategorizeNextAsync(userId, lastId, _stopping.Token) is { } result)
                 {
-                    lastId = id;
+                    lastId = result.LastId;
+                    hint = result.Hint ?? hint;
                 }
             }
             while (TakeRepeat());
@@ -92,7 +115,7 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
         }
-        // shortcut: a transaction the endpoint always fails on blocks the later ones; skip it if that ever happens.
+        // shortcut: a request the endpoint always fails on blocks the later ones; skip it if that ever happens.
         catch (AiException e)
         {
             error = e.Message;
@@ -110,10 +133,11 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             {
                 run.Active = false;
                 run.Error = error;
+                run.Hint = hint;
             }
         }
 
-        // Ends the run in the same step as the check, so that no start gets lost in between.
+        // Returns whether to repeat the run. If not, ends it in the same step, so that no start gets lost in between.
         bool TakeRepeat()
         {
             lock (_runs)
@@ -126,24 +150,30 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
 
                 run.Active = false;
                 run.Error = null;
+                run.Hint = hint;
                 return false;
             }
         }
     }
 
     /// <summary>
-    /// Asks the AI about the first uncategorized transaction after the given one, and saves a usable answer.
+    /// Asks the AI about the next uncategorized transactions, as many as the settings allow in one request, and saves
+    /// the usable part of the answer.
     /// </summary>
     /// <param name="userId">The user whose transactions to categorize.</param>
-    /// <param name="lastId">The id of the previous transaction, 0 to start with the first.</param>
+    /// <param name="lastId">The last id of the previous request, 0 to start with the first transaction.</param>
     /// <param name="cancellationToken">Cancels the request to the AI.</param>
-    /// <returns>The id of the transaction, or null if there is none or nothing to choose from.</returns>
+    /// <returns>
+    /// The last id of this request, and what to change if the answer was unreadable. Null if there is no transaction
+    /// left or nothing to choose from.
+    /// </returns>
     /// <exception cref="AiException">The AI service gave no usable response.</exception>
-    private async Task<int?> CategorizeNextAsync(int userId, int lastId, CancellationToken cancellationToken)
+    private async Task<(int LastId, string? Hint)?> CategorizeNextAsync(
+        int userId, int lastId, CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        // Read again for each transaction, because the user may change them during a run.
+        // Read again for each request, because the user may change them during a run.
         AiSettings? settings = await db.AiSettings.AsNoTracking()
             .SingleOrDefaultAsync(settings => settings.UserId == userId, cancellationToken);
         List<Category> categories = await db.Categories.AsNoTracking()
@@ -155,47 +185,74 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             return null;
         }
 
-        MovementSide? transaction = await db.MovementSides.AsNoTracking()
+        List<MovementSide> transactions = await db.MovementSides.AsNoTracking()
             .Where(side => side.Account.UserId == userId
                 && side.MovementId > lastId
                 && side.Movement.CategoryId == null
                 && side.Movement.Sides.Count == 1)
             .OrderBy(side => side.MovementId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (transaction is null)
+            .Take(settings.TransactionsPerRequest)
+            .ToListAsync(cancellationToken);
+        if (transactions.Count == 0)
         {
             return null;
         }
 
-        List<CategorizationPrompt.Example> examples = await CategorizationPrompt.FindExamplesAsync(
-            db, userId, transaction.Counterparty, settings.ExamplesPerTransaction, cancellationToken);
-        ChatCompletionsClient client = scope.ServiceProvider.GetRequiredService<ChatCompletionsClient>();
-        string answer = await client.CompleteAsync(
-            settings, CategorizationPrompt.Create(transaction, categories, examples), cancellationToken);
-        if (CategorizationPrompt.ParseAnswer(answer, categories) is (int categoryId, int confidence))
+        var examples = new List<CategorizationPrompt.Example>();
+        foreach (string counterparty in transactions.Select(transaction => transaction.Counterparty).Distinct())
         {
-            await SaveAsync(db, userId, transaction.MovementId, categoryId, confidence, cancellationToken);
+            examples.AddRange(await CategorizationPrompt.FindExamplesAsync(
+                db, userId, counterparty, settings.ExamplesPerTransaction, cancellationToken));
         }
 
-        return transaction.MovementId;
+        ChatCompletionsClient client = scope.ServiceProvider.GetRequiredService<ChatCompletionsClient>();
+        string answer = await client.CompleteAsync(
+            settings, CategorizationPrompt.Create(transactions, categories, examples.Distinct()), cancellationToken);
+        int newLastId = transactions[^1].MovementId;
+        if (CategorizationPrompt.ParseAnswer(answer, categories) is not { } entries)
+        {
+            return (newLastId, settings.TransactionsPerRequest > 1
+                ? "Stelle in den KI-Einstellungen weniger Umsätze pro Anfrage ein und starte die Zuordnung erneut."
+                : "Trage in den KI-Einstellungen ein anderes Modell ein und starte die Zuordnung erneut.");
+        }
+
+        foreach ((int number, int categoryId, int confidence) in entries)
+        {
+            if (number >= 1 && number <= transactions.Count)
+            {
+                await SaveAsync(
+                    db, userId, transactions[number - 1].MovementId, categoryId, confidence, cancellationToken);
+            }
+        }
+
+        return (newLastId, null);
     }
 
-    /// <summary>Saves the answer unless the user has changed the transaction or deleted the category in the meantime.</summary>
+    /// <summary>
+    /// Saves a categorization unless the user has changed the transaction or deleted the category in the meantime.
+    /// </summary>
+    /// <param name="db">The database.</param>
+    /// <param name="userId">The user who owns the transaction.</param>
+    /// <param name="movementId">The transaction.</param>
+    /// <param name="categoryId">The category the AI chose.</param>
+    /// <param name="confidence">In percent.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
+    /// <returns>A task that ends when the change is committed.</returns>
     private static async Task SaveAsync(
         AppDbContext db, int userId, int movementId, int categoryId, int confidence, CancellationToken cancellationToken)
     {
         // Without the lock, the update could miss a conversion into a transfer that is not committed yet.
-        await using var exclusive = await db.BeginExclusiveAsync(userId, cancellationToken);
+        await using IDbContextTransaction exclusive = await db.BeginExclusiveAsync(userId, cancellationToken);
         await db.Movements
             .Where(movement => movement.Id == movementId
                 && movement.CategoryId == null
                 && movement.Sides.Count == 1
                 && db.Categories.Any(category => category.Id == categoryId && category.UserId == userId))
             .ExecuteUpdateAsync(
-                movement => movement
-                    .SetProperty(m => m.CategoryId, categoryId)
-                    .SetProperty(m => m.CategorizedBy, Categorizer.Ai)
-                    .SetProperty(m => m.Confidence, confidence),
+                update => update
+                    .SetProperty(movement => movement.CategoryId, categoryId)
+                    .SetProperty(movement => movement.CategorizedBy, Categorizer.Ai)
+                    .SetProperty(movement => movement.Confidence, confidence),
                 cancellationToken);
         await exclusive.CommitAsync(cancellationToken);
     }

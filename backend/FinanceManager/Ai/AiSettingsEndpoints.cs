@@ -18,6 +18,7 @@ public static class AiSettingsEndpoints
     /// <param name="ApiKey">Null keeps the stored key, an empty text removes it.</param>
     /// <param name="ConfidenceThreshold">In percent.</param>
     /// <param name="ExamplesPerTransaction">A whole number from 0.</param>
+    /// <param name="TransactionsPerRequest">A whole number from 1.</param>
     /// <param name="TimeLimitMinutes">A whole number from 1.</param>
     private record Input(
         string? Url,
@@ -25,6 +26,7 @@ public static class AiSettingsEndpoints
         string? ApiKey,
         int ConfidenceThreshold = AiSettings.DefaultConfidenceThreshold,
         JsonElement ExamplesPerTransaction = default,
+        JsonElement TransactionsPerRequest = default,
         JsonElement TimeLimitMinutes = default);
 
     /// <summary>Registers the client of the AI service and the background categorization.</summary>
@@ -57,6 +59,7 @@ public static class AiSettingsEndpoints
                 HasApiKey = settings?.ApiKey is not null,
                 ConfidenceThreshold = settings?.ConfidenceThreshold ?? AiSettings.DefaultConfidenceThreshold,
                 ExamplesPerTransaction = settings?.ExamplesPerTransaction ?? AiSettings.DefaultExamplesPerTransaction,
+                TransactionsPerRequest = settings?.TransactionsPerRequest ?? AiSettings.DefaultTransactionsPerRequest,
                 TimeLimitMinutes = settings?.TimeLimitMinutes ?? AiSettings.DefaultTimeLimitMinutes,
             };
         });
@@ -115,6 +118,18 @@ public static class AiSettingsEndpoints
         }
 
         if (!TryReadNumber(
+            input.TransactionsPerRequest,
+            AiSettings.DefaultTransactionsPerRequest,
+            min: 1,
+            max: int.MaxValue,
+            out int transactionsPerRequest))
+        {
+            return Results.Problem(
+                $"Die Zahl der Umsätze pro Anfrage muss eine ganze Zahl von 1 bis {int.MaxValue} sein.",
+                statusCode: 400);
+        }
+
+        if (!TryReadNumber(
             input.TimeLimitMinutes,
             AiSettings.DefaultTimeLimitMinutes,
             min: 1,
@@ -144,6 +159,7 @@ public static class AiSettingsEndpoints
         settings.Model = model;
         settings.ConfidenceThreshold = input.ConfidenceThreshold;
         settings.ExamplesPerTransaction = examplesPerTransaction;
+        settings.TransactionsPerRequest = transactionsPerRequest;
         settings.TimeLimitMinutes = timeLimitMinutes;
         if (apiKey is not null)
         {

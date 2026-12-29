@@ -44,9 +44,9 @@ It also shows your user name and logs out all browsers.
 
 The app can use any server with an OpenAI-compatible chat completions API. Enter it on the page "KI-Einstellungen", save, and select "Verbindung testen".
 
-The same page sets how many of your own categorizations accompany each transaction as examples (0 sends none), and how many minutes the app waits for an answer.
+The same page sets how many of your own categorizations accompany each transaction as examples (0 sends none), how many transactions the AI categorizes with one request, and how many minutes the app waits for an answer.
 
-After each import, the app asks the AI in the background for a category for every transaction without one. A button on the page "Umsätze" does the same on demand, for example after an error or a restart. That page also shows the last error.
+After each import, the app asks the AI in the background for a category for every transaction without one. A button on the page "Umsätze" does the same on demand, for example after an error or a restart. That page also shows the last error, and a hint if the app could not read some of the answers. In that case, lower "Umsätze pro Anfrage", or try another model if it is already 1.
 
 If you enter a cloud service, your transaction data leaves your home network. With a local model in LM Studio or Ollama, it does not. The cloud models that Ollama also offers do send it out.
 
@@ -81,7 +81,7 @@ If the test reports after about 10 seconds that the service is not reachable, a 
 sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
 ```
 
-The message that the service did not answer in time means that the server was reached but the model needed longer than the time limit, 10 minutes by default. Raise "Zeitlimit in Minuten" on the page "KI-Einstellungen", or try a smaller model.
+The message that the service did not answer in time means that the server was reached but the model needed longer than the time limit, 10 minutes by default. Raise "Zeitlimit in Minuten" on the page "KI-Einstellungen", lower "Umsätze pro Anfrage", or try a smaller model.
 
 ## Backup and restore
 

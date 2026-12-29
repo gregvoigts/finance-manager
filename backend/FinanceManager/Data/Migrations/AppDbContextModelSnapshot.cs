@@ -96,6 +96,9 @@ namespace FinanceManager.Data.Migrations
                     b.Property<int>("TimeLimitMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<int>("TransactionsPerRequest")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Url")
                         .IsRequired()
                         .HasColumnType("text");
