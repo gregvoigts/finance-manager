@@ -9,6 +9,7 @@ interface AiSettings {
   hasApiKey: boolean
   confidenceThreshold: number
   examplesPerTransaction: number
+  transactionsPerRequest: number
   timeLimitMinutes: number
 }
 
@@ -47,6 +48,7 @@ export function AiSettingsPage() {
   const [threshold, setThreshold] = useState(0)
   // A text while the input is empty or not a number that JavaScript can represent. The backend explains what is wrong.
   const [examples, setExamples] = useState<number | string>('')
+  const [requestSize, setRequestSize] = useState<number | string>('')
   const [timeLimit, setTimeLimit] = useState<number | string>('')
   const [showKey, setShowKey] = useState(false)
   const [busy, setBusy] = useState<'save' | 'test'>()
@@ -66,6 +68,7 @@ export function AiSettingsPage() {
     setRemoveKey(false)
     setThreshold(settings.confidenceThreshold)
     setExamples(settings.examplesPerTransaction)
+    setRequestSize(settings.transactionsPerRequest)
     setTimeLimit(settings.timeLimitMinutes)
   }
 
@@ -110,6 +113,7 @@ export function AiSettingsPage() {
           apiKey: newKey,
           confidenceThreshold: threshold,
           examplesPerTransaction: examples,
+          transactionsPerRequest: requestSize,
           timeLimitMinutes: timeLimit,
         })
         await load()
@@ -129,6 +133,7 @@ export function AiSettingsPage() {
     removeKey ||
     threshold !== saved.confidenceThreshold ||
     examples !== saved.examplesPerTransaction ||
+    requestSize !== saved.transactionsPerRequest ||
     timeLimit !== saved.timeLimitMinutes
   const local = isLocal(url)
 
@@ -218,6 +223,16 @@ export function AiSettingsPage() {
             clampBehavior="none"
             value={examples}
             onChange={setExamples}
+            required
+          />
+          <NumberInput
+            label="Umsätze pro Anfrage"
+            description="So viele Umsätze ordnet die KI höchstens auf einmal zu. Manche Modelle brauchen weniger."
+            inputWrapperOrder={hintBelow}
+            min={1}
+            clampBehavior="none"
+            value={requestSize}
+            onChange={setRequestSize}
             required
           />
           <NumberInput

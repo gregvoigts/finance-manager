@@ -7,10 +7,13 @@ interface Status {
   active: boolean
   /** Why the last run failed, null after a successful one. */
   error: string | null
+  /** What to change after unreadable answers in the last run, null without any. */
+  hint: string | null
 }
 
 /**
- * Starts the AI categorization and shows whether it is running and why it last failed.
+ * Starts the AI categorization and shows whether it is running, why it last failed, and what to change after
+ * unreadable answers.
  *
  * @param props - What to do when a run has finished.
  * @returns The button with the current state.
@@ -20,6 +23,11 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
   const [error, setError] = useState<string>()
   const active = status?.active ?? false
 
+  /**
+   * Loads the state. A failure is shown instead of thrown.
+   *
+   * @returns The state, or undefined after a failure.
+   */
   const load = useCallback(async () => {
     try {
       const current = await api<Status>('/ai-categorization')
@@ -51,7 +59,7 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
   async function start() {
     try {
       await api('/ai-categorization', 'POST')
-      setStatus({ active: true, error: null })
+      setStatus({ active: true, error: null, hint: null })
     } catch (e) {
       setError((e as Error).message)
     }
@@ -77,6 +85,11 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
       {errorText && (
         <Alert color="red" title="KI-Zuordnung fehlgeschlagen">
           {errorText}
+        </Alert>
+      )}
+      {!active && status?.hint && (
+        <Alert color="orange" title="Nicht alle Antworten der KI waren lesbar">
+          {status.hint}
         </Alert>
       )}
     </Stack>

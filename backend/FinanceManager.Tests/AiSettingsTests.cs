@@ -28,9 +28,9 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         await app.CreateLoggedInClientAsync();
         HttpClient client = await NewUserAsync();
         HttpClient other = await NewUserAsync();
-        const string Defaults = """
-            {"url":"","model":"","hasApiKey":false,"confidenceThreshold":70,"examplesPerTransaction":5,"timeLimitMinutes":10}
-            """;
+        const string Defaults =
+            """{"url":"","model":"","hasApiKey":false,"confidenceThreshold":70"""
+            + ""","examplesPerTransaction":5,"transactionsPerRequest":10,"timeLimitMinutes":10}""";
         Assert.Equal(Defaults, await GetAsync(client));
 
         await SaveAsync(client, new
@@ -40,13 +40,13 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
             ApiKey = Key,
             ConfidenceThreshold = 85,
             ExamplesPerTransaction = 0,
+            TransactionsPerRequest = 1,
             TimeLimitMinutes = 1,
         });
 
         Assert.Equal(
-            $$"""
-            {"url":"{{Url}}","model":"qwen","hasApiKey":true,"confidenceThreshold":85,"examplesPerTransaction":0,"timeLimitMinutes":1}
-            """,
+            $$"""{"url":"{{Url}}","model":"qwen","hasApiKey":true,"confidenceThreshold":85"""
+            + ""","examplesPerTransaction":0,"transactionsPerRequest":1,"timeLimitMinutes":1}""",
             await GetAsync(client));
         Assert.Equal(Defaults, await GetAsync(other));
     }
@@ -61,6 +61,10 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("examplesPerTransaction", "2.5", "Beispiele")]
     [InlineData("examplesPerTransaction", "2147483648", "Beispiele")]
     [InlineData("examplesPerTransaction", "\"\"", "Beispiele")]
+    [InlineData("transactionsPerRequest", "0", "Umsätze pro Anfrage")]
+    [InlineData("transactionsPerRequest", "1.5", "Umsätze pro Anfrage")]
+    [InlineData("transactionsPerRequest", "2147483648", "Umsätze pro Anfrage")]
+    [InlineData("transactionsPerRequest", "\"\"", "Umsätze pro Anfrage")]
     [InlineData("timeLimitMinutes", "0", "Zeitlimit")]
     [InlineData("timeLimitMinutes", "1.5", "Zeitlimit")]
     [InlineData("timeLimitMinutes", "71583", "Zeitlimit")]
