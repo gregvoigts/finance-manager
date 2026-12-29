@@ -124,7 +124,7 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     /// category count once, however often the user made them.
     /// </summary>
     /// <param name="limit">The configured number of examples per transaction.</param>
-    /// <param name="expected">The expected examples in order, each with the branch of the shop and the category.</param>
+    /// <param name="expected">The expected examples in order, each with the branch and the category.</param>
     /// <returns>A task that ends with the test.</returns>
     [Theory]
     [InlineData(0, "")]
@@ -439,7 +439,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="threshold">The confidence in percent below which a categorization is uncertain.</param>
     /// <param name="examples">The number of examples per transaction.</param>
     /// <returns>A task that ends when the settings are saved.</returns>
-    private async Task ConfigureAsync(HttpClient client, FakeAiEndpoint endpoint, int threshold = 70, int examples = 5) =>
+    private async Task ConfigureAsync(
+        HttpClient client, FakeAiEndpoint endpoint, int threshold = 70, int examples = 5) =>
         (await client.PutAsJsonAsync(
             "/api/ai-settings",
             new { endpoint.Url, Model = "m", ConfidenceThreshold = threshold, ExamplesPerTransaction = examples },

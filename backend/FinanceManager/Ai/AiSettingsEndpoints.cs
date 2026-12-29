@@ -110,7 +110,8 @@ public static class AiSettingsEndpoints
             out int examplesPerTransaction))
         {
             return Results.Problem(
-                $"Die Zahl der Beispiele pro Umsatz muss eine ganze Zahl von 0 bis {int.MaxValue} sein.", statusCode: 400);
+                $"Die Zahl der Beispiele pro Umsatz muss eine ganze Zahl von 0 bis {int.MaxValue} sein.",
+                statusCode: 400);
         }
 
         if (!TryReadNumber(

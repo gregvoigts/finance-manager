@@ -20,7 +20,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
 
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
-    /// <summary>Checks the defaults, and that saved settings are returned to their user only, without the key.</summary>
+    /// <summary>Checks the defaults, and that only their user gets saved settings back, without the key.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Settings_are_saved_per_user_and_the_key_is_never_returned()
@@ -66,7 +66,8 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("timeLimitMinutes", "71583", "Zeitlimit")]
     [InlineData("timeLimitMinutes", "1e400", "Zeitlimit")]
     [InlineData("timeLimitMinutes", "null", "Zeitlimit")]
-    public async Task Senseless_numbers_are_refused_with_an_explanation(string property, string value, string explanation)
+    public async Task Senseless_numbers_are_refused_with_an_explanation(
+        string property, string value, string explanation)
     {
         await app.CreateLoggedInClientAsync();
         HttpClient client = await NewUserAsync();
@@ -198,7 +199,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Contains("nicht erreichbar", await GetTestErrorAsync(app, url));
     }
 
-    /// <summary>Checks that the saved time limit decides how long the connection test waits for a slow answer.</summary>
+    /// <summary>Checks that the saved time limit decides how long the connection test waits.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task The_connection_test_waits_as_long_as_the_time_limit_allows()
@@ -245,7 +246,8 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="url">The URL of the AI service.</param>
     /// <param name="timeLimitMinutes">The time limit to save.</param>
     /// <returns>The error of the connection test.</returns>
-    private async Task<string> GetTestErrorAsync(WebApplicationFactory<Program> host, string url, int timeLimitMinutes = 10)
+    private async Task<string> GetTestErrorAsync(
+        WebApplicationFactory<Program> host, string url, int timeLimitMinutes = 10)
     {
         await app.CreateLoggedInClientAsync();
         HttpClient client = await LogInAsNewUserAsync(host);
