@@ -209,6 +209,8 @@ function ImportResult({ summary }: { summary: Summary }) {
           <Text fw={600}>Entfallene Vormerkungen</Text>
           <List>
             {summary.droppedPending.map((movement, index) => (
+              // The movements have no id, and the list never changes.
+              // oxlint-disable-next-line react/no-array-index-key
               <List.Item key={index}>
                 {formatDate(movement.bookingDate)}, {movement.counterparty}, {movement.purpose}:{' '}
                 {formatMoney(movement.amount)}

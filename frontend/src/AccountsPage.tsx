@@ -374,7 +374,7 @@ interface AccountFormProps {
  */
 function AccountForm({ action, onClose, onSaved }: AccountFormProps) {
   // The Swedish format is the ISO date, here in the user's time zone.
-  const today = new Date().toLocaleDateString('sv-SE')
+  const [today] = useState(() => new Date().toLocaleDateString('sv-SE'))
   const [name, setName] = useState(action.kind === 'rename' ? action.account.name : '')
   const [iban, setIban] = useState('')
   const [balance, setBalance] = useState<number | string>('')

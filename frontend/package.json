@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build"
+    "lint": "oxlint --deny-warnings src",
+    "build": "npm run lint && tsc && vite build"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
@@ -21,6 +22,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "oxlint": "^1.100.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

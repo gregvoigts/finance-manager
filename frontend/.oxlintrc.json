@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "react/set-state-in-effect": "off",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/purity": "error",
+    "react/immutability": "error",
+    "react/refs": "error",
+    "react/globals": "error",
+    "react/set-state-in-render": "error",
+    "react/no-deriving-state-in-effects": "error",
+    "react/static-components": "error",
+    "react/jsx-key": "error",
+    "react/no-array-index-key": "error"
+  }
+}

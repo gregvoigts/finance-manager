@@ -492,6 +492,7 @@ function OriginalRow({ cells }: { cells: string[] }) {
     <dl className="facts original">
       {cells.map((cell, index) => (
         // The number identifies a column.
+        // oxlint-disable-next-line react/no-array-index-key
         <Fact key={index} name={`Spalte ${index + 1}`}>
           {cell || (
             <Text span inherit c="dimmed">

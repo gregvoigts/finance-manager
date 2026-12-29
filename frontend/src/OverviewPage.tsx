@@ -260,6 +260,7 @@ function expensesByCategory(report: Report, month: number): ExpenseGroup[] {
  */
 function MonthSummary({ report, month }: { report: Report; month: number }) {
   const [highlighted, setHighlighted] = useState<ExpenseGroup['key']>()
+  const [today] = useState(() => new Date())
   const { data: lastYear } = useApi<Report>(month === 0 ? `/monthly-report?year=${report.year! - 1}` : null)
 
   const names = monthNames('long')
@@ -296,7 +297,6 @@ function MonthSummary({ report, month }: { report: Report; month: number }) {
   const net = report.net.months[month]
   const scale = Math.max(income, expenses)
 
-  const today = new Date()
   const isCurrent = report.year === today.getFullYear() && month === today.getMonth()
   const amount = formatMoney(Math.abs(net))
   const title = isCurrent
