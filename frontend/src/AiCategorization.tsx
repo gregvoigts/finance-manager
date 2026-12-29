@@ -12,7 +12,7 @@ interface Status {
 }
 
 /**
- * Starts the AI categorization and shows whether it is running why it last failed, and what to change after
+ * Starts the AI categorization and shows whether it is running, why it last failed, and what to change after
  * unreadable answers.
  *
  * @param props - What to do when a run has finished.
@@ -88,8 +88,8 @@ export function AiCategorization({ onFinished }: { onFinished: () => void }) {
         </Alert>
       )}
       {!active && status?.hint && (
-        <Alert color="orange" title="Antworten der KI waren nicht lesbar">
-          Deshalb fehlen vielleicht Zuordnungen. {status.hint}
+        <Alert color="orange" title="Nicht alle Antworten der KI waren lesbar">
+          {status.hint}
         </Alert>
       )}
     </Stack>
