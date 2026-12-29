@@ -69,12 +69,15 @@ The act of adding a statement's movements to the app without duplicating those a
 ### Categorization
 
 **Category** (UI: Kategorie):
-A user-defined label for the purpose of a transaction, optionally placed under one parent category. A transaction has at most one.
+A user-defined label for the purpose of a transaction, optionally placed under one parent category. It has a name and an icon, neither of which has to be unique. A transaction has at most one.
 _Avoid_: Tag, class
 
 **Categorization** (UI: Zuordnung):
 The assignment of a category to a transaction, made either by the user or by the AI. The AI never replaces one made by the user.
 _Avoid_: Classification
+
+**Example** (UI: Beispiel):
+A categorization made by the user that is shown to the AI as guidance for a transaction with a similar counterparty. The AI's own categorizations are never examples.
 
 **Confidence** (UI: Konfidenz):
 The AI's own estimate of how likely its categorization is correct.
