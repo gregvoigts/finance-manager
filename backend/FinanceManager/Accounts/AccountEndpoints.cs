@@ -348,9 +348,7 @@ public static class AccountEndpoints
 
         return merged;
 
-        /// <summary>Compares the booking dates of a pair.</summary>
-        /// <param name="pair">The two sides.</param>
-        /// <returns>The number of days between them, never negative.</returns>
+        // Returns the days between the booking dates of the pair, never negative.
         static int DaysApart((MovementSide Transaction, MovementSide Unknown) pair) =>
             StatementMatcher.DaysApart(pair.Transaction.BookingDate, pair.Unknown.BookingDate);
     }

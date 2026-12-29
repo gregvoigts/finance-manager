@@ -124,8 +124,8 @@ public static class ImportEndpoints
         // Nor can it contain a movement that was announced only after its balance date.
         matcher.MatchPending(isOld ? statement.BalanceDate : DateOnly.MaxValue);
 
-        /// <summary>Finds the pending sides that the statement should contain but does not.</summary>
-        /// <returns>Those of the sides not matched so far. Empty for an old statement, which cannot tell.</returns>
+        // Finds the pending sides that the statement should contain but does not.
+        // An old statement cannot tell, so for it the list is empty.
         List<MovementSide> FindMissing() => isOld ? [] : matcher.Sides.FindAll(side =>
             side.Pending && side.BookingDate >= statement.From && side.BookingDate <= statement.To);
         var dropped = new List<MovementSide>();

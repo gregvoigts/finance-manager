@@ -5,8 +5,11 @@ namespace FinanceManager.Data;
 /// <summary>A bank account that a user has registered.</summary>
 public partial class Account
 {
+    /// <summary>The database key of the account.</summary>
     public int Id { get; set; }
+    /// <summary>The user who owns the account.</summary>
     public int UserId { get; set; }
+    /// <summary>The name that the user gave the account.</summary>
     public required string Name { get; set; }
 
     /// <summary>Empty for an account without any. Order them by <see cref="AccountIban.Id"/>.</summary>
@@ -18,7 +21,9 @@ public partial class Account
     /// </summary>
     public DateOnly? NewestStatementDate { get; set; }
 
+    /// <summary>The balances reported for the account, at most one per date.</summary>
     public List<ReportedBalance> ReportedBalances { get; } = [];
+    /// <summary>The sides of all movements that this account sees.</summary>
     public List<MovementSide> MovementSides { get; } = [];
 
     /// <summary>Removes all white space from an IBAN and converts it to upper case.</summary>

@@ -17,17 +17,36 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
+    /// <summary>A movement that a newer statement dropped.</summary>
+    /// <param name="Purpose">The purpose text.</param>
     private record Dropped(string Purpose);
 
+    /// <summary>The answer of an import, with the fields that these tests check.</summary>
+    /// <param name="New">The number of new movements.</param>
+    /// <param name="AlreadyKnown">The number of rows that were already known.</param>
+    /// <param name="NewlyBooked">The number of pending movements that were booked.</param>
+    /// <param name="SkippedPending">The number of pending rows that an old statement skipped.</param>
+    /// <param name="Transfers">The number of transfers that the import created or completed.</param>
+    /// <param name="DroppedPending">The pending movements that were dropped.</param>
     private record Summary(
         int New, int AlreadyKnown, int NewlyBooked, int SkippedPending, int Transfers, Dropped[] DroppedPending)
     {
+        /// <summary>The counts of the answer as a tuple, with the number of dropped movements last.</summary>
         public (int New, int Known, int Booked, int Skipped, int Transfers, int Dropped) Counts =>
             (New, AlreadyKnown, NewlyBooked, SkippedPending, Transfers, DroppedPending.Length);
     }
 
+    /// <summary>An account in the overview.</summary>
+    /// <param name="Id">The account's number.</param>
+    /// <param name="Name">The account's name.</param>
+    /// <param name="Balance">The booked balance in euros.</param>
+    /// <param name="ProjectedBalance">The balance including the pending movements, in euros.</param>
     private record Account(int Id, string Name, decimal Balance, decimal ProjectedBalance);
 
+    /// <summary>The overview of the accounts.</summary>
+    /// <param name="Accounts">The accounts.</param>
+    /// <param name="Total">The sum of the balances in euros.</param>
+    /// <param name="ProjectedTotal">The sum of the projected balances in euros.</param>
     private record Overview(Account[] Accounts, decimal Total, decimal ProjectedTotal);
 
     /// <summary>An entry of the list as the API returns it.</summary>
@@ -49,12 +68,25 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         DateOnly BookingDate, DateOnly ValueDate, string Counterparty, string Purpose, decimal Amount,
         bool AmountHasSign, bool Pending, bool HalfKnown);
 
+    /// <summary>The answer of the transaction list.</summary>
+    /// <param name="Transactions">The entries.</param>
+    /// <param name="Total">The number of all matching entries.</param>
     private record EntryList(Entry[] Transactions, int Total);
 
+    /// <summary>The answer of a refused request.</summary>
+    /// <param name="Detail">The German message that explains the refusal.</param>
     private record Problem(string Detail);
 
+    /// <summary>What deleting an account would remove or convert.</summary>
+    /// <param name="Transactions">The number of transactions that would be deleted.</param>
+    /// <param name="Transfers">The number of transfers that would become transactions of the other account.</param>
     private record Deletion(int Transactions, int Transfers);
 
+    /// <summary>
+    /// Whichever side is imported first, the second import completes one transfer, and repeating either import changes
+    /// nothing, so that a transfer is never counted twice.
+    /// </summary>
+    /// <param name="senderFirst">Whether the statement of the sender is imported first.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -79,10 +111,15 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             ("Sparen", "Giro", new DateOnly(2026, 12, 11), "Eingang Sparrate", 100m),
             Describe(await SideAsync(client, "Sparen")));
 
+        // Returns the fields of an entry that these tests compare.
         static (string, string?, DateOnly, string, decimal) Describe(Entry entry) =>
             (entry.AccountName, entry.TransferAccountName, entry.BookingDate, entry.Purpose, entry.Amount);
     }
 
+    /// <summary>
+    /// A half-known transfer counts toward both accounts with the dates of its known side, and each later statement of
+    /// that side updates it, so that the balances stay right while the other account's statement is missing.
+    /// </summary>
     [Fact]
     public async Task Half_known_transfer_counts_toward_both_accounts_and_follows_the_known_side()
     {
@@ -104,9 +141,15 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await ImportAsync(client, Giro(ToSavings("14.12.26"), ToSavings("20.12.26", status: Pending)));
         await ImportAsync(client, Giro(ToSavings("14.12.26"), ToSavings("20.12.26")));
         Assert.All(await SidesAsync(client, "Sparen"), side => Assert.False(side.Pending));
-        Assert.Equal(200, (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Balance);
+        Assert.Equal(
+            200, (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == "Sparen").Balance);
     }
 
+    /// <summary>
+    /// Each side of a transfer is booked when its own statement shows it, and repeated imports change nothing, so that
+    /// a booked side never waits for the other one.
+    /// </summary>
+    /// <param name="pendingFirst">Whether the pending side is imported first.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -136,6 +179,12 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal("Eingang", (await SideAsync(client, "Sparen")).Purpose);
     }
 
+    /// <summary>
+    /// Two sides of a transfer are merged only if their booking dates are at most five days apart, so that two
+    /// unrelated movements of the same amount are not taken for one transfer.
+    /// </summary>
+    /// <param name="date">The booking date of the recipient's side.</param>
+    /// <param name="transfers">The number of entries in the list afterwards.</param>
     [Theory]
     [InlineData("05.12.26", 1)]
     [InlineData("04.12.26", 2)]
@@ -151,6 +200,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(transfers, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// Only a row with the same amount and the opposite direction completes a transfer, so that a transfer is never
+    /// made up of unrelated movements.
+    /// </summary>
     [Fact]
     public async Task Only_a_row_with_the_same_amount_and_opposite_direction_completes_a_transfer()
     {
@@ -167,6 +220,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(4, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// Of two transfers of the same amount, each new row completes the nearest one, whether the rows come in one
+    /// statement or in two, so that the order of the statements does not change which movements belong together.
+    /// </summary>
+    /// <param name="together">Whether both rows come in one statement.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -188,11 +246,16 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             Assert.Equal(2, (await ListAsync(client)).Length);
         }
 
-        Dictionary<string, int> completed = (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
+        Dictionary<string, int> completed =
+            (await SidesAsync(client, "Sparen")).ToDictionary(entry => entry.Purpose, entry => entry.Id);
         Assert.Equal(ids.ToDictionary(entry => "zu " + entry.Key, entry => entry.Value), completed);
         Assert.Equal([-200m, 200m], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
     }
 
+    /// <summary>
+    /// A pending side that a newer statement no longer contains deletes its transfer only if the other side is unknown,
+    /// so that a transfer which both statements have shown survives.
+    /// </summary>
     [Fact]
     public async Task Dropped_side_deletes_the_transfer_only_if_the_other_side_is_unknown()
     {
@@ -214,6 +277,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertStateAsync(client, giro: ("2026-12-13", false), savings: ("2026-12-12", false));
     }
 
+    /// <summary>
+    /// A transfer announced by both accounts follows the newer date of the second statement and is booked on both sides
+    /// at once, so that one booked row completes it.
+    /// </summary>
     [Fact]
     public async Task Side_dropped_from_a_transfer_of_two_pending_sides_follows_the_other_side()
     {
@@ -227,6 +294,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertStateAsync(client, giro: ("2026-12-13", false), savings: ("2026-12-13", false));
     }
 
+    /// <summary>
+    /// A row that is too late to replace an announcement still completes the other side's transfer if it is within five
+    /// days of it, so that a late booking is not left as a separate transaction.
+    /// </summary>
     [Fact]
     public async Task Row_too_late_for_its_pending_side_still_completes_the_transfer_of_the_other_side()
     {
@@ -240,6 +311,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertStateAsync(client, giro: ("2026-12-18", false), savings: ("2026-12-14", false));
     }
 
+    /// <summary>
+    /// An old statement skips its pending rows and completes transfers only with booked rows, so that it cannot bring
+    /// back an announcement that has since been booked.
+    /// </summary>
     [Fact]
     public async Task Old_statement_completes_transfers_only_with_booked_rows()
     {
@@ -256,6 +331,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(2, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// A row that names the statement's own IBAN is a transaction, not a transfer, because an account cannot transfer
+    /// to itself, so that a transfer always has two different accounts.
+    /// </summary>
     [Fact]
     public async Task Row_with_the_statements_own_iban_is_a_transaction()
     {
@@ -267,12 +346,17 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Null((await ListAsync(client)).Single().TransferAccountName);
     }
 
+    /// <summary>
+    /// Creating an account by hand converts the user's transactions that name its IBAN into transfers, but not those of
+    /// other users, so that both statements show one transfer and other users keep their data.
+    /// </summary>
     [Fact]
     public async Task Creating_an_account_by_hand_converts_its_old_transactions()
     {
         HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban);
-        byte[] giro = Giro(ToSavings("10.12.26"), ToSavings("14.12.26", status: Pending), Out("10.12.26", "Kino", "-9"));
+        byte[] giro =
+            Giro(ToSavings("10.12.26"), ToSavings("14.12.26", status: Pending), Out("10.12.26", "Kino", "-9"));
         Assert.Equal((3, 0, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
         HttpClient stranger = await app.LogInAsNewUserAsync();
         await ImportAsync(stranger, giro);
@@ -292,6 +376,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(3, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// An account that an import creates is set up before the rows are matched, so that its rows complete transfers
+    /// with the transactions of the other accounts at once.
+    /// </summary>
     [Fact]
     public async Task Creating_an_account_during_import_converts_before_its_rows_are_matched()
     {
@@ -307,6 +395,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             (await SidesAsync(client, "Giro")).Select(side => side.BookingDate));
     }
 
+    /// <summary>
+    /// An account created while an import runs does not lose any transaction, so that the transfer is recorded
+    /// whichever request comes first.
+    /// </summary>
     [Fact]
     public async Task Account_created_by_hand_during_an_import_misses_no_transaction()
     {
@@ -795,6 +887,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal([100, -100], (await GetOverviewAsync(client)).Accounts.Select(account => account.Balance));
     }
 
+    /// <summary>
+    /// A transfer is found through either of its sides and is listed once, from the side that the filters leave in the
+    /// list, so that it is neither lost nor shown twice.
+    /// </summary>
     [Fact]
     public async Task List_finds_a_transfer_through_either_side_and_shows_it_once()
     {
@@ -820,8 +916,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Empty(await SidesAsync(client, "Sparen", "&pending=true"));
         Assert.Empty(await SidesAsync(client, "Sparen", "&to=2026-12-11"));
 
+        // Returns the booking date and amount of the only entry that the query string matches.
         async Task<(DateOnly, decimal)> FindAsync(string query) => Describe(await ListAsync(client, query));
 
+        // Returns the booking date and amount of the only entry.
         static (DateOnly, decimal) Describe(Entry[] entries) => (entries.Single().BookingDate, entries.Single().Amount);
     }
 
@@ -849,11 +947,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertShownAsync($"?accountId={giro}&accountId={savings}", -100, false);
         await AssertShownAsync($"?accountId={savings}&accountId={third}", 100, true);
 
-        /// <summary>Checks that a filter finds only the transfer, and how its amount is shown.</summary>
-        /// <param name="query">The filter as a query string.</param>
-        /// <param name="amount">The expected amount in euros, as seen from the listed side.</param>
-        /// <param name="hasSign">Whether the amount is to be shown with its sign.</param>
-        /// <returns>A task that ends with the check.</returns>
+        // Checks that a filter finds only the transfer, and how its amount is shown.
         async Task AssertShownAsync(string query, decimal amount, bool hasSign)
         {
             Entry entry = Assert.Single(await ListAsync(client, query));
@@ -903,6 +997,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             (null, null, -9, true), (entry.SenderName, entry.RecipientName, entry.Amount, entry.AmountHasSign));
     }
 
+    /// <summary>
+    /// Each row of a statement is counted once in the summary, whether it is new, known, booked or part of a transfer,
+    /// so that the import report adds up to the rows of the file.
+    /// </summary>
     [Fact]
     public async Task Summary_counts_every_row_once()
     {
@@ -917,6 +1015,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((1, 2, 1, 0, 1, 0), summary.Counts);
     }
 
+    /// <summary>
+    /// Deleting an account deletes its transactions and changes no balance of another account, so that a transfer to it
+    /// becomes a transaction there with its money still counted.
+    /// </summary>
     [Fact]
     public async Task Deleting_an_account_deletes_its_transactions_and_changes_no_other_balance()
     {
@@ -926,8 +1028,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             ToSavings("22.12.26", "vorgemerkt", Pending, "-7"),
             Out("10.12.26", "Kino", "-9"), Out("22.12.26", "Hotel", "-30", status: Pending)));
         await ImportAsync(client, Sparen(
-            FromGiro("12.12.26", "Eingang"), FromGiro("28.12.26", "nur Sparen", amount: "3"), In("15.12.26", "Bank", "1")));
-        string[] dates = ["2025-12-31", "2026-12-01", "2026-12-11", "2026-12-12", "2026-12-15", "2026-12-20", "2026-12-28"];
+            FromGiro("12.12.26", "Eingang"), FromGiro("28.12.26", "nur Sparen", amount: "3"),
+            In("15.12.26", "Bank", "1")));
+        string[] dates =
+            ["2025-12-31", "2026-12-01", "2026-12-11", "2026-12-12", "2026-12-15", "2026-12-20", "2026-12-28"];
         List<(decimal, decimal)> before = await SavingsBalancesAsync();
 
         Assert.Equal(new Deletion(Transactions: 2, Transfers: 4), await GetDeletionAsync(client, "Giro"));
@@ -937,16 +1041,22 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal("Sparen", Assert.Single((await GetOverviewAsync(client)).Accounts).Name);
         Entry[] entries = await ListAsync(client);
         Assert.Equal(
-            [("nur Sparen", 3, false), ("vorgemerkt", 7, true), ("nur Giro", 50, false), ("Bank", 1, false), ("Eingang", 100, false)],
-            entries.Select(entry => (entry.Counterparty == "Bank" ? "Bank" : entry.Purpose, entry.Amount, entry.Pending)));
+            [
+                ("nur Sparen", 3, false), ("vorgemerkt", 7, true), ("nur Giro", 50, false), ("Bank", 1, false),
+                ("Eingang", 100, false)
+            ],
+            entries.Select(entry =>
+                (entry.Counterparty == "Bank" ? "Bank" : entry.Purpose, entry.Amount, entry.Pending)));
         Assert.All(entries, entry => Assert.Equal(("Sparen", null), (entry.AccountName, entry.TransferAccountName)));
 
+        // Returns the balance of Sparen on each date of the test, and the current one last.
         async Task<List<(decimal, decimal)>> SavingsBalancesAsync()
         {
             var balances = new List<(decimal, decimal)>();
             foreach (string? query in dates.Select(date => "?date=" + date).Append(""))
             {
-                Account savings = (await GetOverviewAsync(client, query)).Accounts.Single(account => account.Name == "Sparen");
+                Account savings =
+                    (await GetOverviewAsync(client, query)).Accounts.Single(account => account.Name == "Sparen");
                 balances.Add((savings.Balance, savings.ProjectedBalance));
             }
 
@@ -954,6 +1064,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>
+    /// A user cannot see or delete another user's account, which answers as if it did not exist, so that accounts stay
+    /// private.
+    /// </summary>
     [Fact]
     public async Task User_cannot_delete_the_account_of_another()
     {
@@ -962,13 +1076,21 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         int id = await GetIdAsync(client, "Giro");
         HttpClient stranger = await app.LogInAsNewUserAsync();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"/api/accounts/{id}/deletion", _cancellationToken)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await stranger.DeleteAsync($"/api/accounts/{id}", _cancellationToken)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await stranger.GetAsync($"/api/accounts/{id}/deletion", _cancellationToken)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await stranger.DeleteAsync($"/api/accounts/{id}", _cancellationToken)).StatusCode);
 
         Assert.Equal(2, (await GetOverviewAsync(client)).Accounts.Length);
         Assert.Equal(2, (await ListAsync(client)).Length);
     }
 
+    /// <summary>
+    /// A movement that only a deleted account had shown is completed by the next statement that shows it, if the dates
+    /// are close enough, so that deleting an account does not leave a half-known transfer behind.
+    /// </summary>
     [Fact]
     public async Task Statement_completes_the_movement_that_only_the_deleted_account_had_shown()
     {
@@ -988,6 +1110,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.All(entries, entry => Assert.Null(entry.TransferAccountName));
     }
 
+    /// <summary>
+    /// Creating an account again with the same IBAN restores the transfer that the deletion left behind, whichever
+    /// statement comes first, so that deleting and recreating an account loses nothing.
+    /// </summary>
+    /// <param name="giroFirst">Whether the statement of "Giro" is imported first.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1013,6 +1140,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal("Eingang", (await SideAsync(client, "Sparen")).Purpose);
     }
 
+    /// <summary>
+    /// A pending movement that no statement vouches for is dropped once a statement covers its period, so that
+    /// withdrawn announcements do not stay in the list forever.
+    /// </summary>
+    /// <param name="recreated">Whether the account is created again after the deletion.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1040,6 +1172,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(("Eingang", 100, false), (entry.Purpose, entry.Amount, entry.Pending));
     }
 
+    /// <summary>
+    /// Merged transactions keep the values of their own statements, so that later imports still recognize their rows
+    /// and add nothing.
+    /// </summary>
+    /// <param name="senderFirst">Whether the sender's entry is given first to the merge.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1058,7 +1195,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         for (int repetition = 0; repetition < 2; repetition++)
         {
             await AssertStateAsync(client, giro: ("2026-12-02", false), savings: ("2026-12-28", false));
-            (Entry? giroSide, Entry? savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
+            (Entry? giroSide, Entry? savingsSide) =
+                (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
             Assert.Equal(("Rate", "Sparen"), (giroSide.Purpose, giroSide.TransferAccountName));
             Assert.Equal(("Eingang", "Giro"), (savingsSide.Purpose, savingsSide.TransferAccountName));
             Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
@@ -1066,6 +1204,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>
+    /// Merging two half-known transfers counts the movement once in the balances and keeps the rows known to later
+    /// imports, so that the merge does not change the money.
+    /// </summary>
+    /// <param name="senderFirst">Whether the sender's entry is given first to the merge.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1086,13 +1229,19 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         for (int repetition = 0; repetition < 2; repetition++)
         {
             await AssertStateAsync(client, giro: ("2026-12-02", false), savings: ("2026-12-28", false));
-            Assert.Equal(("Rate", false), ((await SideAsync(client, "Giro")).Purpose, (await SideAsync(client, "Giro")).HalfKnown));
+            Assert.Equal(
+                ("Rate", false),
+                ((await SideAsync(client, "Giro")).Purpose, (await SideAsync(client, "Giro")).HalfKnown));
             Assert.Equal("Eingang", (await SideAsync(client, "Sparen")).Purpose);
             Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, giro)).Counts);
             Assert.Equal((0, 1, 0, 0, 0, 0), (await ImportAsync(client, savings)).Counts);
         }
     }
 
+    /// <summary>
+    /// Entries that do not belong together, because of a different amount, direction, account or completeness, are not
+    /// merged, and the user is told the reason, so that a merge never changes money silently.
+    /// </summary>
     [Fact]
     public async Task Entries_that_do_not_belong_together_are_not_merged_and_the_reason_is_given()
     {
@@ -1131,12 +1280,14 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(before, await ListAsync(client));
         Assert.Equal(overview.Accounts, (await GetOverviewAsync(client)).Accounts);
 
+        // Checks that a merge is refused for the reason, in either order of the two entries.
         async Task AssertRefusedAsync(string reason, string first, string second)
         {
             await AssertProblemAsync(HttpStatusCode.Conflict, reason, ids[first], ids[second]);
             await AssertProblemAsync(HttpStatusCode.Conflict, reason, ids[second], ids[first]);
         }
 
+        // Checks the status and the German message of a merge of the selected entries.
         async Task AssertProblemAsync(HttpStatusCode status, string reason, params int[] selected)
         {
             HttpResponseMessage response = await MergeAsync(client, selected);
@@ -1145,6 +1296,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>
+    /// A pending side that was merged is booked by a later statement that shows it, so that a merged transfer does not
+    /// stay pending forever.
+    /// </summary>
     [Fact]
     public async Task Merged_pending_side_is_booked_by_a_later_statement()
     {
@@ -1162,6 +1317,11 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         await AssertStateAsync(client, giro: ("2026-12-05", false), savings: ("2026-12-28", false));
     }
 
+    /// <summary>
+    /// A merged pending side that a later statement drops is completed anew by a booked row, so that the transfer is
+    /// never lost.
+    /// </summary>
+    /// <param name="otherSideChanges">Whether the statement of the other account shows a different date.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1186,6 +1346,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             client, giro: ("2026-12-22", false), savings: (otherSideChanges ? "2026-12-21" : "2026-12-20", false));
     }
 
+    /// <summary>
+    /// A transaction left over from a deleted account is merged only after its own account's statement has shown it, so
+    /// that a merge needs a statement that vouches for the money.
+    /// </summary>
     [Fact]
     public async Task Transaction_left_over_from_a_deleted_account_is_merged_only_after_its_own_statement_showed_it()
     {
@@ -1213,6 +1377,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             (await GetOverviewAsync(client)).Accounts.Select(account => (account.Balance, account.ProjectedBalance)));
     }
 
+    /// <summary>
+    /// A transfer that no statement of its own account has shown is not merged with a complete one, so that a merge
+    /// cannot invent a transfer.
+    /// </summary>
     [Fact]
     public async Task Transfer_no_statement_vouches_for_is_not_merged()
     {
@@ -1257,9 +1425,7 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Bonus", "Zinsen", "Eingang"], await PurposesAsync(savings, depot));
         Assert.Equal(["Bonus", "Zinsen", "Film", "Sparrate"], await PurposesAsync());
 
-        /// <summary>Lists the purposes of the entries of some accounts.</summary>
-        /// <param name="accountIds">The accounts. None stands for all.</param>
-        /// <returns>The purposes in the order of the list.</returns>
+        // Lists the purposes of the entries of some accounts.
         async Task<string[]> PurposesAsync(params int[] accountIds)
         {
             string query = "?" + string.Join('&', accountIds.Select(id => $"accountId={id}"));
@@ -1267,6 +1433,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>
+    /// Merging two entries removes the categories of both, because a transfer has no category, so that the merged
+    /// transfer is not counted as categorized.
+    /// </summary>
     [Fact]
     public async Task Merging_removes_the_categories_of_both_transactions()
     {
@@ -1286,6 +1456,10 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Single(await ListAsync(client));
     }
 
+    /// <summary>
+    /// A user cannot merge the entries of another user, and an anonymous request is refused, so that the entries of
+    /// each user stay apart.
+    /// </summary>
     [Fact]
     public async Task User_cannot_merge_the_entries_of_another()
     {
@@ -1306,6 +1480,8 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(2, (await ListAsync(clients[1])).Length);
     }
 
+    /// <summary>Simultaneous merges and imports neither lose nor duplicate money, so that the balances stay right
+    /// whichever request comes first.</summary>
     [Fact]
     public async Task Simultaneous_merges_and_imports_neither_lose_nor_duplicate_money()
     {
@@ -1321,8 +1497,16 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             int sender = entries.Single(entry => entry.Amount < 0).Id;
             int[] recipients = entries.Where(entry => entry.Amount > 0).Select(entry => entry.Id).ToArray();
 
-            Task<HttpResponseMessage>[] merges = new[] { MergeAsync(client, sender, recipients[0]), MergeAsync(client, recipients[1], sender) };
-            Task<Summary>[] imports = new[] { ImportAsync(client, Giro(Out("11.12.26", "Tagesgeld", "-100"))), ImportAsync(client, savings) };
+            Task<HttpResponseMessage>[] merges = new[]
+            {
+                MergeAsync(client, sender, recipients[0]),
+                MergeAsync(client, recipients[1], sender)
+            };
+            Task<Summary>[] imports = new[]
+            {
+                ImportAsync(client, Giro(Out("11.12.26", "Tagesgeld", "-100"))),
+                ImportAsync(client, savings)
+            };
             await Task.WhenAll(imports);
             HttpStatusCode[] statuses = (await Task.WhenAll(merges)).Select(response => response.StatusCode).ToArray();
 
@@ -1331,18 +1515,26 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
             Assert.Equal(2, (await ListAsync(client)).Length);
             Assert.Equal(
                 [(-100, -100), (200, 200)],
-                (await GetOverviewAsync(client)).Accounts.Select(account => (account.Balance, account.ProjectedBalance)));
+                (await GetOverviewAsync(client)).Accounts
+                    .Select(account => (account.Balance, account.ProjectedBalance)));
         }
     }
 
-    /// <summary>Checks the only transfer of 100 from "Giro" to "Sparen": each side's date, the status, and all balances.</summary>
-    private async Task AssertStateAsync(HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
+    /// <summary>
+    /// Checks the only transfer of 100 from "Giro" to "Sparen": each side's date, the status, and all balances.
+    /// </summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="giro">The expected booking date and pending state of the Giro side.</param>
+    /// <param name="savings">The expected booking date and pending state of the Sparen side.</param>
+    private async Task AssertStateAsync(
+        HttpClient client, (string Date, bool Pending) giro, (string Date, bool Pending) savings)
     {
         Assert.Single(await ListAsync(client));
         (Entry? giroSide, Entry? savingsSide) = (await SideAsync(client, "Giro"), await SideAsync(client, "Sparen"));
         // The list marks the transfer as pending from both sides; the balances tell which side is.
         bool pending = giro.Pending || savings.Pending;
-        Assert.Equal((DateOnly.Parse(giro.Date), -100, pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
+        Assert.Equal(
+            (DateOnly.Parse(giro.Date), -100, pending), (giroSide.BookingDate, giroSide.Amount, giroSide.Pending));
         Assert.Equal((giroSide.BookingDate, savingsSide.BookingDate), (giroSide.ValueDate, savingsSide.ValueDate));
         Assert.Equal(
             (DateOnly.Parse(savings.Date), 100, pending),
@@ -1350,14 +1542,30 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
 
         Overview overview = await GetOverviewAsync(client);
         (int giroBalance, int savingsBalance) = (giro.Pending ? 0 : -100, savings.Pending ? 0 : 100);
-        Assert.Equal([(giroBalance, -100), (savingsBalance, 100)], overview.Accounts.Select(a => (a.Balance, a.ProjectedBalance)));
+        Assert.Equal(
+            [(giroBalance, -100), (savingsBalance, 100)],
+            overview.Accounts.Select(a => (a.Balance, a.ProjectedBalance)));
         Assert.Equal((giroBalance + savingsBalance, 0), (overview.Total, overview.ProjectedTotal));
     }
 
-    private static string ToSavings(string date, string purpose = "Sparen", string status = Booked, string amount = "-100") =>
+    /// <summary>Returns a row of Giro's statement that moves money to the Sparen account.</summary>
+    /// <param name="date">The booking and value date.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="status">Whether the row is pending or booked.</param>
+    /// <param name="amount">The amount in euros, as text.</param>
+    /// <returns>The row in the bank's CSV format.</returns>
+    private static string ToSavings(
+        string date, string purpose = "Sparen", string status = Booked, string amount = "-100") =>
         Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Ausgang", amount, iban: Savings);
 
-    private static string FromGiro(string date, string purpose = "Sparen", string status = Booked, string amount = "100") =>
+    /// <summary>Returns a row of Sparen's statement that moves money from Giro.</summary>
+    /// <param name="date">The booking and value date.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="status">Whether the row is pending or booked.</param>
+    /// <param name="amount">The amount in euros, as text.</param>
+    /// <returns>The row in the bank's CSV format.</returns>
+    private static string FromGiro(
+        string date, string purpose = "Sparen", string status = Booked, string amount = "100") =>
         Row(date, status, "Erika Beispiel", "Erika Beispiel", purpose, "Eingang", amount, iban: Iban);
 
     /// <summary>Builds a row of Giro's statement for money that comes from the second IBAN of "Sparen".</summary>
@@ -1377,12 +1585,19 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         Row(date, Booked, "Erika Beispiel", "Erika Beispiel", purpose, "Ausgang", "-100", iban: iban);
 
     /// <summary>The balance of 0 is older than the rows, so that all of them change the account's balance.</summary>
+    /// <param name="rows">The rows of the statement.</param>
+    /// <returns>The statement as the bank's CSV file.</returns>
     private static byte[] Giro(params string[] rows) =>
         CreateForPeriod("01.12.2026 - 31.12.2026", Iban, "01.12.2026", "0", rows);
 
+    /// <summary>Creates a statement of the Sparen account, with a balance of zero at the start of December.</summary>
+    /// <param name="rows">The rows of the statement.</param>
+    /// <returns>The statement as the bank's CSV file.</returns>
     private static byte[] Sparen(params string[] rows) =>
         CreateForPeriod("01.12.2026 - 31.12.2026", Savings, "01.12.2026", "0", rows);
 
+    /// <summary>Logs in a new user and creates the Giro and Sparen accounts with their IBANs.</summary>
+    /// <returns>The client of the new user.</returns>
     private async Task<HttpClient> CreateAccountsAsync()
     {
         HttpClient client = await app.LogInAsNewUserAsync();
@@ -1392,12 +1607,21 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     }
 
     /// <summary>Merges the only two entries.</summary>
+    /// <param name="client">The user's client.</param>
     private async Task MergeAllAsync(HttpClient client) =>
         (await MergeAsync(client, [.. (await ListAsync(client)).Select(entry => entry.Id)])).EnsureSuccessStatusCode();
 
+    /// <summary>Merges the given entries.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="ids">The ids of the entries.</param>
+    /// <returns>The response of the merge.</returns>
     private Task<HttpResponseMessage> MergeAsync(HttpClient client, params int[] ids) =>
         client.PostAsJsonAsync("/api/transactions/merge", new { Ids = ids }, _cancellationToken);
 
+    /// <summary>Returns the id of the named account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <returns>The id of the account.</returns>
     private async Task<int> GetIdAsync(HttpClient client, string accountName) =>
         (await GetOverviewAsync(client)).Accounts.Single(account => account.Name == accountName).Id;
 
@@ -1417,22 +1641,41 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task RemoveIbanAsync(HttpClient client, string accountName, string iban) =>
         (await DeleteIbanAsync(client, await GetIdAsync(client, accountName), iban)).EnsureSuccessStatusCode();
 
+    /// <summary>Returns what deleting the named account would remove or convert.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <returns>The numbers of transactions and transfers.</returns>
     private async Task<Deletion> GetDeletionAsync(HttpClient client, string accountName) =>
         (await client.GetFromJsonAsync<Deletion>(
             $"/api/accounts/{await GetIdAsync(client, accountName)}/deletion", _cancellationToken))!;
 
+    /// <summary>Deletes the named account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <returns>A task that fails if the account is not deleted.</returns>
     private async Task DeleteAsync(HttpClient client, string accountName) =>
         (await client.DeleteAsync($"/api/accounts/{await GetIdAsync(client, accountName)}", _cancellationToken))
         .EnsureSuccessStatusCode();
 
     /// <summary>An unknown account is created with the given name.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="file">The statement.</param>
+    /// <param name="accountName">The name for the account if the IBAN is unknown.</param>
+    /// <returns>The import summary.</returns>
     private static Task<Summary> ImportAsync(HttpClient client, byte[] file, string accountName = "Neu") =>
         TestApi.ImportAsync<Summary>(client, file, accountName);
 
+    /// <summary>Returns the overview of the accounts, filtered by the query string.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="query">The query string, which may be empty.</param>
+    /// <returns>The overview.</returns>
     private async Task<Overview> GetOverviewAsync(HttpClient client, string query = "") =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts" + query, _cancellationToken))!;
 
     /// <summary>Also checks that every entry is listed once and that the total agrees.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="query">The query string, which may be empty.</param>
+    /// <returns>The entries of the list.</returns>
     private async Task<Entry[]> ListAsync(HttpClient client, string query = "")
     {
         EntryList list = (await client.GetFromJsonAsync<EntryList>("/api/transactions" + query, _cancellationToken))!;
@@ -1441,11 +1684,20 @@ public class TransferTests(AppFixture app) : IClassFixture<AppFixture>
         return list.Transactions;
     }
 
+    /// <summary>Returns the entries of the named account's side, filtered by the query string.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <param name="query">Further filters, starting with an ampersand, or empty.</param>
+    /// <returns>The entries of the list.</returns>
     private async Task<Entry[]> SidesAsync(HttpClient client, string accountName, string query = "")
     {
         return await ListAsync(client, $"?accountId={await GetIdAsync(client, accountName)}{query}");
     }
 
+    /// <summary>Returns the only entry of the named account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="accountName">The name of the account.</param>
+    /// <returns>The entry.</returns>
     private async Task<Entry> SideAsync(HttpClient client, string accountName) =>
         (await SidesAsync(client, accountName)).Single();
 }

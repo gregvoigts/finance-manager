@@ -57,11 +57,16 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
             });
     }
 
+    /// <summary>
+    /// Simultaneous requests with the same IBAN, in any spelling, create only one account, because a statement must
+    /// find exactly one account for its IBAN.
+    /// </summary>
     [Fact]
     public async Task Only_one_of_many_simultaneous_accounts_with_the_same_iban_is_created()
     {
         HttpClient client = await app.LogInAsNewUserAsync();
-        string[] spellings = [Iban, Iban.ToLowerInvariant(), "DE02 1203 0000 0000 2020 51", " de02\u00a01203 00000000202051 "];
+        string[] spellings =
+            [Iban, Iban.ToLowerInvariant(), "DE02 1203 0000 0000 2020 51", " de02\u00a01203 00000000202051 "];
 
         HttpResponseMessage[] responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(i =>
             PostAccountAsync(client, $"Konto {i}", spellings[i % spellings.Length], 1, "2026-12-01")));
@@ -74,6 +79,14 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         await CreateAccountAsync(await app.LogInAsNewUserAsync(), "Gemeinschaftskonto", Iban, 1, "2026-12-01");
     }
 
+    /// <summary>
+    /// Invalid accounts are refused with a bad request and create nothing, so that the overview never shows an account
+    /// with a wrong name, IBAN, balance or date.
+    /// </summary>
+    /// <param name="name">The name to create the account with.</param>
+    /// <param name="iban">The IBAN to create the account with, or null.</param>
+    /// <param name="balance">The first balance as text, or null.</param>
+    /// <param name="date">The date of the first balance, or null.</param>
     [Theory]
     [InlineData(" ", Iban, "1", "2026-12-01")]
     [InlineData("Konto", "DE02", "1", "2026-12-01")]
@@ -90,6 +103,10 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Empty((await GetOverviewAsync(client)).Accounts);
     }
 
+    /// <summary>
+    /// The balance of the newest date is the authoritative one, and a second balance for the same date replaces the
+    /// first, so that a corrected balance takes effect.
+    /// </summary>
     [Fact]
     public async Task Newest_reported_balance_is_authoritative_and_the_same_date_replaces()
     {
@@ -104,6 +121,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         HttpResponseMessage invalid = await PostBalanceAsync(client, id, 1, "2999-01-01");
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
+        // Reports a balance and returns the balance and date that the overview then shows.
         async Task<(decimal, DateOnly)> AddAsync(decimal balance, string date)
         {
             (await PostBalanceAsync(client, id, balance, date)).EnsureSuccessStatusCode();
@@ -112,6 +130,10 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         }
     }
 
+    /// <summary>
+    /// An account is renamed to its trimmed name, and a blank name is refused, so that every account can be told apart
+    /// in the lists.
+    /// </summary>
     [Fact]
     public async Task Account_can_be_renamed()
     {
@@ -211,10 +233,7 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(HttpStatusCode.NoContent, (await PostIbanAsync(client, ids[1], Iban)).StatusCode);
         await AssertIbansAsync([ThirdIban], [SecondIban, Iban]);
 
-        /// <summary>Checks the IBANs of both accounts.</summary>
-        /// <param name="first">The expected IBANs of "Girokonto".</param>
-        /// <param name="second">The expected IBANs of "Tagesgeld".</param>
-        /// <returns>A task that ends with the check.</returns>
+        // Checks the IBANs of "Girokonto" and then of "Tagesgeld".
         async Task AssertIbansAsync(string[] first, string[] second) =>
             Assert.Equal([first, second], (await GetOverviewAsync(client)).Accounts.Select(account => account.Ibans));
     }
@@ -262,6 +281,10 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equivalent(before, (await GetOverviewAsync(owner)).Accounts.Single(), strict: true);
     }
 
+    /// <summary>
+    /// A balance reported while the account is being deleted is either saved before the deletion or refused after it,
+    /// so that no balance is left behind for an account that is gone.
+    /// </summary>
     [Fact]
     public async Task Balance_reported_while_the_account_is_deleted_is_saved_or_refused()
     {
@@ -272,20 +295,31 @@ public class AccountTests(AppFixture app) : IClassFixture<AppFixture>
             await CreateAccountAsync(client, "Girokonto", Iban, 100, "2026-12-10");
             int id = (await GetOverviewAsync(client)).Accounts.Single().Id;
 
-            Task<HttpResponseMessage>[] reports = Enumerable.Range(1, 9).Select(day => PostBalanceAsync(client, id, 1, $"2026-12-0{day}")).ToArray();
+            Task<HttpResponseMessage>[] reports = Enumerable.Range(1, 9)
+                .Select(day => PostBalanceAsync(client, id, 1, $"2026-12-0{day}")).ToArray();
             HttpResponseMessage deletion = await client.DeleteAsync($"/api/accounts/{id}", _cancellationToken);
 
             Assert.Equal(HttpStatusCode.NoContent, deletion.StatusCode);
             Assert.All(
                 await Task.WhenAll(reports),
-                response => Assert.True(response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound, $"{response.StatusCode}"));
+                response => Assert.True(
+                    response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound,
+                    $"{response.StatusCode}"));
             Assert.Empty((await GetOverviewAsync(client)).Accounts);
         }
     }
 
+    /// <summary>Renames an account.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="id">The number of the account.</param>
+    /// <param name="name">The new name.</param>
+    /// <returns>The response of the rename.</returns>
     private Task<HttpResponseMessage> RenameAsync(HttpClient client, int id, string name) =>
         client.PutAsJsonAsync($"/api/accounts/{id}", new { Name = name }, _cancellationToken);
 
+    /// <summary>Returns the overview of the accounts of the client's user.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <returns>The overview.</returns>
     private async Task<Overview> GetOverviewAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!;
 }

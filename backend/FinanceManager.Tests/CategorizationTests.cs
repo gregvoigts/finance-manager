@@ -13,17 +13,39 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
+    /// <summary>A category as the category list returns it.</summary>
+    /// <param name="Id">The category's number.</param>
+    /// <param name="Name">The category's name.</param>
+    /// <param name="TransactionCount">The number of transactions in the category.</param>
     private record Category(int Id, string Name, int TransactionCount);
 
-    private record Entry(int Id, string? TransferAccountName, string Purpose, bool Pending, int? CategoryId, string? CategorizedBy);
+    /// <summary>An entry of the transaction list, with the fields that these tests need.</summary>
+    /// <param name="Id">The number of the entry.</param>
+    /// <param name="TransferAccountName">
+    /// The name of the other account of a transfer, or null for a transaction.
+    /// </param>
+    /// <param name="Purpose">The purpose text.</param>
+    /// <param name="Pending">Whether the entry is pending.</param>
+    /// <param name="CategoryId">The category, or null if there is none.</param>
+    /// <param name="CategorizedBy">Who assigned the category, or null if there is none.</param>
+    private record Entry(
+        int Id, string? TransferAccountName, string Purpose, bool Pending, int? CategoryId, string? CategorizedBy);
 
+    /// <summary>The answer of the transaction list.</summary>
+    /// <param name="Transactions">The entries of the page.</param>
+    /// <param name="Total">The number of all matching entries.</param>
     private record EntryList(Entry[] Transactions, int Total);
 
+    /// <summary>
+    /// A user can set, change and remove the category of a transaction, and each choice is recorded as the user's, so
+    /// that the AI cannot overwrite it silently.
+    /// </summary>
     [Fact]
     public async Task User_sets_replaces_and_removes_a_category()
     {
         HttpClient client = await CreateGiroAsync();
-        (int food, int fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
+        (int food, int fun) =
+            (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
         await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9", "Film")));
         Assert.Equal((null, null), await DescribeAsync(client, "Film"));
 
@@ -35,6 +57,9 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((null, null), await DescribeAsync(client, "Film"));
     }
 
+    /// <summary>
+    /// A category survives the booking of a pending transaction, so that the user does not have to categorize it again.
+    /// </summary>
     [Fact]
     public async Task Category_is_kept_when_a_pending_transaction_is_booked()
     {
@@ -49,18 +74,24 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((fun, "User"), await DescribeAsync(client, "gebucht"));
     }
 
+    /// <summary>
+    /// Deleting a category uncategorizes its transactions and leaves those of other categories alone, so that no
+    /// transaction keeps a category that no longer exists.
+    /// </summary>
     [Fact]
     public async Task Deleting_a_category_leaves_its_transactions_uncategorized()
     {
         HttpClient client = await CreateGiroAsync();
-        (int food, int fun) = (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
+        (int food, int fun) =
+            (await CreateCategoryAsync(client, "Lebensmittel"), await CreateCategoryAsync(client, "Freizeit"));
         int cinema = await CreateCategoryAsync(client, "Kino", fun);
         await ImportAsync(client, Giro(
             Out("10.12.26", "A", "-1", "Brot"), Out("10.12.26", "B", "-2", "Zoo"), Out("10.12.26", "C", "-3", "Film")));
         await CategorizeAsync(client, "Brot", food);
         await CategorizeAsync(client, "Zoo", fun);
         await CategorizeAsync(client, "Film", cinema);
-        Dictionary<int, int> counts = (await ListCategoriesAsync(client)).ToDictionary(c => c.Id, c => c.TransactionCount);
+        Dictionary<int, int> counts =
+            (await ListCategoriesAsync(client)).ToDictionary(c => c.Id, c => c.TransactionCount);
         Assert.Equal((1, 1, 1), (counts[food], counts[fun], counts[cinema]));
 
         (await client.DeleteAsync($"/api/categories/{fun}", _cancellationToken)).EnsureSuccessStatusCode();
@@ -70,6 +101,11 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((cinema, "User"), await DescribeAsync(client, "Film"));
     }
 
+    /// <summary>
+    /// A transaction loses its category when it becomes a transfer, whether the other account is added before or after
+    /// the import, because a transfer has no category.
+    /// </summary>
+    /// <param name="byImport">Whether the other account arrives with an import, or is created directly.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -81,7 +117,9 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         await CategorizeAsync(client, "Rate", category);
         await CategorizeAsync(client, "Film", category);
 
-        await (byImport ? ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"), "Neu") : CreateAccountAsync(client, "Sparen", Savings));
+        await (byImport
+            ? ImportAsync(client, CreateFor(Savings, "20.12.2026", "0"), "Neu")
+            : CreateAccountAsync(client, "Sparen", Savings));
 
         Assert.Equal((null, null), await DescribeAsync(client, "Rate"));
         Assert.Equal((category, "User"), await DescribeAsync(client, "Film"));
@@ -91,6 +129,10 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((null, null), await DescribeAsync(client, "Rate"));
     }
 
+    /// <summary>
+    /// A transaction that is categorized while it becomes a transfer ends up without a category, because a transfer
+    /// must not have one, whichever request comes first.
+    /// </summary>
     [Fact]
     public async Task Transaction_categorized_while_it_becomes_a_transfer_has_no_category()
     {
@@ -136,13 +178,15 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(["Zoo"], await PurposesAsync($"?categoryId={fun}&withoutSubcategories=true"));
         Assert.Equal(["offen"], await PurposesAsync("?uncategorized=true"));
 
-        /// <summary>Lists the purposes of the entries that match a filter.</summary>
-        /// <param name="query">The filter as a query string.</param>
-        /// <returns>The purposes in the order of the list.</returns>
+        // Lists the purposes of the entries that match the query string, in the order of the list.
         async Task<string[]> PurposesAsync(string query) =>
             [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
     }
 
+    /// <summary>
+    /// Categories and transactions of another user are out of reach: they cannot be assigned and stay hidden, so that
+    /// users never see or change each other's data.
+    /// </summary>
     [Fact]
     public async Task Another_users_categories_and_transactions_are_out_of_reach()
     {
@@ -162,11 +206,19 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal((null, null), await DescribeAsync(owner, "Film"));
     }
 
+    /// <summary>Returns a row that moves 100 euros from the Giro account to the Sparen account.</summary>
+    /// <param name="purpose">The purpose text of the row.</param>
+    /// <returns>The row in the bank's CSV format.</returns>
     private static string ToSavings(string purpose) =>
         Row("10.12.26", "Gebucht", "Erika Beispiel", "Erika Beispiel", purpose, "Ausgang", "-100", iban: Savings);
 
+    /// <summary>Creates a statement of the Giro account, with a balance of zero on 20 December 2026.</summary>
+    /// <param name="rows">The rows of the statement.</param>
+    /// <returns>The statement as the bank's CSV file.</returns>
     private static byte[] Giro(params string[] rows) => Create("20.12.2026", "0", rows);
 
+    /// <summary>Logs in a new user and creates their Giro account with the test IBAN.</summary>
+    /// <returns>The client of the new user.</returns>
     private async Task<HttpClient> CreateGiroAsync()
     {
         HttpClient client = await app.LogInAsNewUserAsync();
@@ -174,15 +226,26 @@ public class CategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         return client;
     }
 
+    /// <summary>Returns the categories of the client's user.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <returns>The categories.</returns>
     private async Task<Category[]> ListCategoriesAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!;
 
+    /// <summary>Returns the category and the assigner of the transaction with the given purpose.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="purpose">The purpose text of the transaction.</param>
+    /// <returns>The category id and who assigned it, or nulls if it has none.</returns>
     private async Task<(int?, string?)> DescribeAsync(HttpClient client, string purpose)
     {
         Entry entry = (await ListAsync(client)).Single(entry => entry.Purpose == purpose);
         return (entry.CategoryId, entry.CategorizedBy);
     }
 
+    /// <summary>Returns the transactions of the client's user that match the query string.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="query">The filter as a query string, which may be empty.</param>
+    /// <returns>The entries of the list.</returns>
     private async Task<Entry[]> ListAsync(HttpClient client, string query = "") =>
         (await client.GetFromJsonAsync<EntryList>($"/api/transactions{query}", _cancellationToken))!.Transactions;
 }

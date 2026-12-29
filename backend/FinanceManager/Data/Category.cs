@@ -16,8 +16,11 @@ public class Category
         ("Versicherungen", "shield-check"), ("Freizeit", "ticket"), ("Reisen", "plane"), ("Gehalt", "cash"),
     ];
 
+    /// <summary>The database key of the category.</summary>
     public int Id { get; set; }
+    /// <summary>The user who owns the category.</summary>
     public int UserId { get; set; }
+    /// <summary>The name that the user gave the category. Names need not be unique.</summary>
     public required string Name { get; set; }
 
     /// <summary>
@@ -25,6 +28,8 @@ public class Category
     /// </summary>
     public required string Icon { get; set; }
 
+    /// <summary>The id of the parent category, or null for a top-level category.</summary>
     public int? ParentId { get; set; }
+    /// <summary>The parent category, or null for a top-level category.</summary>
     public Category? Parent { get; set; }
 }

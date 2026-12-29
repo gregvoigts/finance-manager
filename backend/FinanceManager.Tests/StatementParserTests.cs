@@ -5,8 +5,16 @@ using static FinanceManager.Tests.TestStatement;
 
 namespace FinanceManager.Tests;
 
+/// <summary>
+/// Tests how a statement file is read: the header, the rows, the amounts, and the refusals that name their line.
+/// </summary>
 public class StatementParserTests
 {
+    /// <summary>
+    /// A statement is read the same with or without a byte order mark, with the line number and all original columns of
+    /// each row, so that later imports can match the rows.
+    /// </summary>
+    /// <param name="bom">Whether the file starts with a byte order mark.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -31,8 +39,10 @@ public class StatementParserTests
                 Assert.Equal(("Bäckerei \"Korn; Mehl\"", "Brot\nund Brötchen"), (row.Counterparty, row.Purpose));
                 Assert.False(row.Pending);
                 Assert.Equal(
-                    ["21.12.26", "21.12.26", "Gebucht", "Erika Beispiel", "Bäckerei \"Korn; Mehl\"", "Brot\nund Brötchen",
-                        "Ausgang", "DE89370400440532013000", "-27", "", "", ""],
+                    [
+                        "21.12.26", "21.12.26", "Gebucht", "Erika Beispiel", "Bäckerei \"Korn; Mehl\"",
+                        "Brot\nund Brötchen", "Ausgang", "DE89370400440532013000", "-27", "", "", ""
+                    ],
                     row.Original);
             },
             row =>
@@ -42,6 +52,12 @@ public class StatementParserTests
             });
     }
 
+    /// <summary>
+    /// German amounts with dots as thousands separators and a comma as decimal separator are read correctly, because
+    /// the banks write them that way.
+    /// </summary>
+    /// <param name="amount">The amount as written in the file.</param>
+    /// <param name="expected">The amount that it stands for, in the invariant culture.</param>
     [Theory]
     [InlineData("1.234.567,89", "1234567.89")]
     [InlineData("1234,5", "1234.5")]
@@ -54,6 +70,15 @@ public class StatementParserTests
         Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), statement.Rows.Single().Amount);
     }
 
+    /// <summary>
+    /// An invalid row refuses the whole statement, and the message names the line and the wrong part, so that the user
+    /// can find the error in the file.
+    /// </summary>
+    /// <param name="type">The transaction type of the row.</param>
+    /// <param name="amount">The amount of the row as text.</param>
+    /// <param name="reason">A part of the message that the row must produce.</param>
+    /// <param name="date">The booking date of the row.</param>
+    /// <param name="status">The status of the row.</param>
     [Theory]
     [InlineData("Eingang", "-1,00", "Umsatztyp")]
     [InlineData("Ausgang", "1,00", "Umsatztyp")]
@@ -69,7 +94,8 @@ public class StatementParserTests
     public void Invalid_row_is_named_with_its_line(
         string type, string amount, string reason, string date = "01.12.26", string status = "Gebucht")
     {
-        byte[] file = Create("22.12.2026", "0", Out("21.12.26", "X", "-1"), Row(date, status, "A", "B", "C", type, amount));
+        byte[] file = Create(
+            "22.12.2026", "0", Out("21.12.26", "X", "-1"), Row(date, status, "A", "B", "C", type, amount));
 
         InvalidStatementException error = Assert.Throws<InvalidStatementException>(() => StatementParser.Parse(file));
 
@@ -77,6 +103,12 @@ public class StatementParserTests
         Assert.Contains(reason, error.Message);
     }
 
+    /// <summary>
+    /// An invalid header or structure line refuses the statement and names its line, so that the user knows where the
+    /// file went wrong.
+    /// </summary>
+    /// <param name="line">The number of the line that is replaced, counting from 1.</param>
+    /// <param name="replacement">The text that replaces the line.</param>
     [Theory]
     [InlineData(1, "\"Girokonto\";\"DE02\"")]
     [InlineData(2, "\"Zeitraum:\";\"01.09.26 - 22.12.26\"")]
@@ -100,10 +132,15 @@ public class StatementParserTests
         Assert.StartsWith($"Zeile {line}: ", error.Message);
     }
 
+    /// <summary>
+    /// A file that is empty, not UTF-8 or contains null characters is refused with a message, because the database
+    /// cannot store such text.
+    /// </summary>
     [Fact]
     public void Files_that_are_not_statements_are_refused()
     {
-        Assert.StartsWith("Zeile 1: ", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([])).Message);
+        Assert.StartsWith(
+            "Zeile 1: ", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([])).Message);
         // "ä" in Latin-1
         Assert.Contains("UTF-8", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([0xE4])).Message);
         Assert.Contains("UTF-8", Assert.Throws<InvalidStatementException>(() => StatementParser.Parse([0])).Message);

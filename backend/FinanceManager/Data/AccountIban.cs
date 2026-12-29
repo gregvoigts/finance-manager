@@ -9,6 +9,7 @@ public class AccountIban
     /// <summary>Ascends in the order in which IBANs are added.</summary>
     public int Id { get; set; }
 
+    /// <summary>The account that the IBAN belongs to.</summary>
     public int AccountId { get; set; }
 
     /// <summary>Always the account's user, which the foreign key guarantees. Needed for the unique index.</summary>

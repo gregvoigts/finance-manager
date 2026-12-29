@@ -3,6 +3,7 @@ namespace FinanceManager.Auth;
 /// <summary>
 /// Slows down guessing: the first attempts are free, then each one blocks all logins for twice as long as the last.
 /// </summary>
+/// <param name="time">The clock that measures the blocks. Tests replace it to move time forward.</param>
 // shortcut: one counter for all clients, so a guesser also delays the owner by up to a minute; count per address if
 // the app is ever reachable by strangers.
 public class LoginThrottle(TimeProvider time)
@@ -19,6 +20,7 @@ public class LoginThrottle(TimeProvider time)
     /// Returns how long to wait, or zero if the attempt may go ahead. An allowed attempt counts as failed until
     /// <see cref="Reset"/>, so parallel requests cannot slip in before the first failure is known.
     /// </summary>
+    /// <returns>How long to wait, or zero if the attempt may go ahead.</returns>
     public TimeSpan BeginAttempt()
     {
         lock (_lock)
@@ -40,6 +42,7 @@ public class LoginThrottle(TimeProvider time)
         }
     }
 
+    /// <summary>Forgets the failed attempts and any block after a successful login.</summary>
     public void Reset()
     {
         lock (_lock)

@@ -5,9 +5,24 @@ using FinanceManager.Data;
 
 namespace FinanceManager.Import;
 
+/// <summary>A parsed statement: the rows of one account for one period.</summary>
+/// <param name="Iban">The normalized IBAN of the account.</param>
+/// <param name="From">The first day of the period.</param>
+/// <param name="To">The last day of the period.</param>
+/// <param name="BalanceDate">The day of the reported balance.</param>
+/// <param name="Balance">The reported balance in euros on that day.</param>
+/// <param name="Rows">The rows in the order of the file.</param>
 public record Statement(
     string Iban, DateOnly From, DateOnly To, DateOnly BalanceDate, decimal Balance, List<StatementRow> Rows);
 
+/// <summary>One row of a statement, which is one movement as the bank reports it.</summary>
+/// <param name="Line">The number of the first line of the row in the file, counting from 1.</param>
+/// <param name="BookingDate">The day on which the bank recorded the movement.</param>
+/// <param name="ValueDate">The day from which the bank counts the movement for interest.</param>
+/// <param name="Pending">Whether the bank has announced the movement without booking it yet.</param>
+/// <param name="Counterparty">The other party: the payer for income, the payee for an expense.</param>
+/// <param name="CounterpartyIban">The normalized IBAN of the other party, empty if the row names none.</param>
+/// <param name="Purpose">The purpose text of the movement.</param>
 /// <param name="Amount">Negative for outgoing money.</param>
 /// <param name="Original">All columns exactly as in the file.</param>
 public record StatementRow(
@@ -22,13 +37,20 @@ public record StatementRow(
     string[] Original);
 
 /// <summary>The message is German and shown to the user.</summary>
+/// <param name="message">The German message, which is shown to the user.</param>
 public class InvalidStatementException(string message) : Exception(message)
 {
+    /// <summary>Creates the exception for a problem in one line of the file.</summary>
+    /// <param name="line">The number of the line, counting from 1.</param>
+    /// <param name="reason">What is wrong with the line, in German.</param>
     public InvalidStatementException(int line, string reason) : this($"Zeile {line}: {reason}")
     {
     }
 }
 
+/// <summary>
+/// Reads a bank's CSV statement. Any invalid part makes the whole file invalid, and the message names its line.
+/// </summary>
 public static partial class StatementParser
 {
     /// <summary>The position of the "Status" column in <see cref="StatementRow.Original"/>.</summary>
@@ -40,6 +62,9 @@ public static partial class StatementParser
         "Umsatztyp", "IBAN", "Betrag (€)", "Gläubiger-ID", "Mandatsreferenz", "Kundenreferenz",
     ];
 
+    /// <summary>Reads the account, period, reported balance and rows of a statement file.</summary>
+    /// <param name="file">The bytes of the file, which must be UTF-8 text.</param>
+    /// <returns>The statement, with its rows in the order of the file.</returns>
     /// <exception cref="InvalidStatementException">Any part of the file is invalid.</exception>
     public static Statement Parse(byte[] file)
     {
@@ -92,20 +117,29 @@ public static partial class StatementParser
 
         return new Statement(iban, from, to, balanceDate, balance, rows);
 
+        // Returns the fields of the next line, or throws an exception that names the given line if the file ends.
         string[] NextHeader(int line) => lines.MoveNext()
             ? lines.Current.Fields
             : throw new InvalidStatementException(line, "Die Datei endet zu früh.");
     }
 
+    /// <summary>Parses one row of the statement, after its fields were read.</summary>
+    /// <param name="line">The number of the first line of the row.</param>
+    /// <param name="fields">The fields of the row, in the order of the columns.</param>
+    /// <returns>The row, with the amount, the dates and the status read from the fields.</returns>
+    /// <exception cref="InvalidStatementException">A field is missing or has a wrong format.</exception>
     private static StatementRow ParseRow(int line, string[] fields)
     {
-        if (fields is not [var booked, var valued, var status, var payer, var payee, var purpose, var type, var iban, var amountText, _, _, _])
+        if (fields is not [var booked, var valued, var status, var payer, var payee, var purpose, var type, var iban,
+                var amountText, _, _, _])
         {
             throw Invalid($"Erwartet werden {Columns.Length} Spalten, gefunden wurden {fields.Length}.");
         }
 
-        DateOnly bookingDate = ParseDate(booked, "dd.MM.yy") ?? throw Invalid($"Das Buchungsdatum „{booked}“ ist ungültig.");
-        DateOnly valueDate = ParseDate(valued, "dd.MM.yy") ?? throw Invalid($"Die Wertstellung „{valued}“ ist ungültig.");
+        DateOnly bookingDate =
+            ParseDate(booked, "dd.MM.yy") ?? throw Invalid($"Das Buchungsdatum „{booked}“ ist ungültig.");
+        DateOnly valueDate =
+            ParseDate(valued, "dd.MM.yy") ?? throw Invalid($"Die Wertstellung „{valued}“ ist ungültig.");
         bool pending = status switch
         {
             "Gebucht" => false,
@@ -123,9 +157,17 @@ public static partial class StatementParser
         return new StatementRow(
             line, bookingDate, valueDate, pending, counterparty, Account.NormalizeIban(iban), purpose, amount, fields);
 
+        // Creates the exception for a problem in the row that is being read.
         InvalidStatementException Invalid(string reason) => new(line, reason);
     }
 
+    /// <summary>
+    /// Decodes the file as UTF-8 and removes a leading byte order mark. Null characters are refused, because Postgres
+    /// cannot store them.
+    /// </summary>
+    /// <param name="file">The bytes of the file.</param>
+    /// <returns>The text of the file.</returns>
+    /// <exception cref="InvalidStatementException">The file is not UTF-8 text or contains null characters.</exception>
     private static string Decode(byte[] file)
     {
         try
@@ -144,7 +186,12 @@ public static partial class StatementParser
         throw new InvalidStatementException("Die Datei ist keine Textdatei in UTF-8.");
     }
 
-    /// <summary>Returns each record with the number of its first line, because quoted values may contain line breaks.</summary>
+    /// <summary>
+    /// Returns each record with the number of its first line, because quoted values may contain line breaks.
+    /// </summary>
+    /// <param name="text">The text of the file, without a byte order mark.</param>
+    /// <returns>Each record with the number of its first line and its fields.</returns>
+    /// <exception cref="InvalidStatementException">A quoted field is not closed properly.</exception>
     private static IEnumerable<(int Line, string[] Fields)> ReadCsv(string text)
     {
         int line = 1;
@@ -173,16 +220,34 @@ public static partial class StatementParser
         }
     }
 
+    /// <summary>Parses a date in the given format, which must match the text exactly.</summary>
+    /// <param name="text">The text to parse.</param>
+    /// <param name="format">The format, such as <c>dd.MM.yyyy</c>.</param>
+    /// <returns>The date, or null if the text does not match the format.</returns>
     private static DateOnly? ParseDate(string text, string format) =>
-        DateOnly.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date) ? date : null;
+        DateOnly.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+            ? date
+            : null;
 
+    /// <summary>Parses an amount in German notation, such as „-1.234,50“.</summary>
+    /// <param name="text">The amount as written in the file.</param>
+    /// <returns>The amount in euros, or null if the text is not an amount in that notation.</returns>
     private static decimal? ParseAmount(string text) => GermanAmount().IsMatch(text)
         ? decimal.Parse(text.Replace(".", "").Replace(',', '.'), CultureInfo.InvariantCulture)
         : null;
 
+    /// <summary>
+    /// The pattern of one CSV field: a quoted field, or a plain one up to a semicolon or a line break.
+    /// </summary>
+    /// <returns>The compiled expression.</returns>
     [GeneratedRegex("""\G(?:"(?<quoted>(?>[^"]+|"")*)"|(?<plain>[^;"\r\n]*))(?<end>;|\r?\n|\z)""")]
     private static partial Regex Field();
 
+    /// <summary>
+    /// The pattern of an amount in German notation: an optional minus sign, digits with optional dots as thousands
+    /// separators, and up to two decimals after a comma.
+    /// </summary>
+    /// <returns>The compiled expression.</returns>
     // At most 12 digits before the comma, so that every amount fits the database.
     [GeneratedRegex(@"^-?([0-9]{1,12}|[0-9]{1,3}(\.[0-9]{3}){1,3})(,[0-9]{1,2})?\z")]
     private static partial Regex GermanAmount();

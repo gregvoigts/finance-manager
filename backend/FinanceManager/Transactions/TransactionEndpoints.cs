@@ -10,8 +10,12 @@ namespace FinanceManager.Transactions;
 /// <summary>The endpoints for the transactions and transfers of a user.</summary>
 public static class TransactionEndpoints
 {
+    /// <summary>What the user enters to categorize a transaction.</summary>
+    /// <param name="CategoryId">The id of the category, or null to remove the category.</param>
     private record Assignment(int? CategoryId);
 
+    /// <summary>What the user selects to merge.</summary>
+    /// <param name="Ids">The ids of the two entries, in any order.</param>
     private record Selection(int[]? Ids);
 
     /// <summary>Adds the endpoints that list, show, categorize and merge transactions.</summary>
@@ -219,6 +223,8 @@ public static class TransactionEndpoints
         };
         return sorted.ThenByDescending(side => side.BookingDate).ThenBy(side => side.MovementId);
 
+        // Orders the sides by the key in the chosen direction, and puts entries without a category last when sorting by
+        // category.
         IOrderedQueryable<MovementSide> SortBy<TKey>(Expression<Func<MovementSide, TKey>> key)
         {
             IOrderedQueryable<MovementSide> withoutCategoryLast =
@@ -322,6 +328,14 @@ public static class TransactionEndpoints
             .SingleOrDefaultAsync(cancellationToken) ?? AiSettings.DefaultConfidenceThreshold;
 
     /// <summary>Records the user's choice; null removes the category.</summary>
+    /// <param name="id">The id of the transaction.</param>
+    /// <param name="input">The category to set, or null to remove it.</param>
+    /// <param name="user">The logged-in user, who can categorize only their own transactions.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the request, so that nothing is saved.</param>
+    /// <returns>
+    /// 204, 400 for an unknown category, 404 if the user has no such transaction, or 409 for a transfer.
+    /// </returns>
     private static async Task<IResult> CategorizeAsync(
         int id, Assignment input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
@@ -330,7 +344,8 @@ public static class TransactionEndpoints
         await using IDbContextTransaction transaction = await db.BeginExclusiveAsync(userId, cancellationToken);
         Movement? movement = await db.Movements
             .Include(m => m.Sides)
-            .SingleOrDefaultAsync(m => m.Id == id && m.Sides.Any(side => side.Account.UserId == userId), cancellationToken);
+            .SingleOrDefaultAsync(
+                m => m.Id == id && m.Sides.Any(side => side.Account.UserId == userId), cancellationToken);
         if (movement is null)
         {
             return Results.Problem("Diesen Umsatz gibt es nicht mehr.", statusCode: 404);
@@ -365,6 +380,13 @@ public static class TransactionEndpoints
     /// Merges two transactions or two half-known transfers into one transfer. Each side keeps the values of its own
     /// statement, so that later imports recognize its row.
     /// </summary>
+    /// <param name="input">The two ids of the entries to merge.</param>
+    /// <param name="user">The logged-in user, who can merge only their own entries.</param>
+    /// <param name="db">The database.</param>
+    /// <param name="cancellationToken">Cancels the queries, so that nothing is saved.</param>
+    /// <returns>
+    /// 204, 400 if the ids are not two different ones, 404 if an entry is gone, or 409 if they cannot be merged.
+    /// </returns>
     private static async Task<IResult> MergeAsync(
         Selection input, ClaimsPrincipal user, AppDbContext db, CancellationToken cancellationToken)
     {
@@ -394,10 +416,12 @@ public static class TransactionEndpoints
         await db.SaveChangesAsync(cancellationToken);
         // The known side replaces the unknown one of a half-known transfer.
         await db.MovementSides
-            .Where(side => side.MovementId == kept.Id && side.AccountId == moved.AccountId && side.Account.UserId == userId)
+            .Where(side => side.MovementId == kept.Id && side.AccountId == moved.AccountId
+                && side.Account.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
         await db.MovementSides
-            .Where(side => side.MovementId == merged.Id && side.AccountId == moved.AccountId && side.Account.UserId == userId)
+            .Where(side => side.MovementId == merged.Id && side.AccountId == moved.AccountId
+                && side.Account.UserId == userId)
             .ExecuteUpdateAsync(side => side.SetProperty(s => s.MovementId, kept.Id), cancellationToken);
         // A merged transaction has no side left, so this must not ask for one of the user's.
         await db.Movements
@@ -407,6 +431,10 @@ public static class TransactionEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>Returns why the two cannot be merged into one transfer, or null if they can.</summary>
+    /// <param name="first">The first movement, with its sides loaded.</param>
+    /// <param name="second">The second movement, with its sides loaded.</param>
+    /// <returns>The German reason, or null if the two can be merged.</returns>
     /// <summary>Returns why the two cannot be merged into one transfer, or null if they can.</summary>
     private static string? FindObstacle(Movement first, Movement second)
     {
@@ -422,9 +450,11 @@ public static class TransactionEndpoints
             return side.AccountId == other.AccountId ? "Beide sind Umsätze desselben Kontos."
                 : Math.Abs(side.Amount) != Math.Abs(other.Amount) ? "Die Beträge sind nicht gleich."
                 : side.Amount != -other.Amount ? "Beide Umsätze haben dieselbe Richtung."
-                // Left over from a deleted account: as the unknown side it would lose its date or be dropped with the other.
+                // Left over from a deleted account: as the unknown side, it would lose its date, or be dropped
+                // with the other.
                 : side.Original is null || other.Original is null
-                    ? "Mindestens einer der Umsätze stand noch in keiner Umsatzliste seines Kontos. Importiere sie zuerst."
+                    ? "Mindestens einer der Umsätze stand noch in keiner Umsatzliste seines Kontos. "
+                    + "Importiere sie zuerst."
                 : null;
         }
 
@@ -438,7 +468,8 @@ public static class TransactionEndpoints
         MovementSide? otherKnown = second.Sides.Find(s => s.Original is not null);
         return Math.Abs(side.Amount) != Math.Abs(same.Amount) ? "Die Beträge sind nicht gleich."
             : side.Amount != same.Amount ? "Die Umbuchungen haben nicht dieselbe Richtung."
-            : first.Sides.TrueForAll(s => s.Original is not null) || second.Sides.TrueForAll(s => s.Original is not null)
+            : first.Sides.TrueForAll(s => s.Original is not null)
+                || second.Sides.TrueForAll(s => s.Original is not null)
                 ? "Mindestens eine der Umbuchungen ist schon vollständig."
             : known is null || otherKnown is null || known.AccountId == otherKnown.AccountId
                 ? "Die Umbuchungen ergänzen sich nicht: Jede muss die Seite kennen, die der anderen fehlt."

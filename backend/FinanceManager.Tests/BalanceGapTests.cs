@@ -5,20 +5,37 @@ using static FinanceManager.Tests.TestStatement;
 namespace FinanceManager.Tests;
 
 /// <summary>Reported balances that do not match the booked movements between them.</summary>
+/// <param name="app">The app under test.</param>
 public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Savings = "DE75512108001245126199";
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
+    /// <summary>A gap as the import and the account overview return it.</summary>
+    /// <param name="From">The date of the earlier reported balance.</param>
+    /// <param name="To">The date of the later reported balance.</param>
+    /// <param name="Difference">The unexplained change between the two balances, in euros.</param>
     private record Gap(DateOnly From, DateOnly To, decimal Difference);
 
+    /// <summary>The part of an import answer that this test needs.</summary>
+    /// <param name="BalanceGaps">The gaps of the account.</param>
     private record Summary(Gap[] BalanceGaps);
 
+    /// <summary>An account in the overview, with the gaps of its balances.</summary>
+    /// <param name="Id">The account's number.</param>
+    /// <param name="Name">The account's name.</param>
+    /// <param name="BalanceGaps">The gaps of the account.</param>
     private record Account(int Id, string Name, Gap[] BalanceGaps);
 
+    /// <summary>The accounts of the user.</summary>
+    /// <param name="Accounts">The accounts.</param>
     private record Overview(Account[] Accounts);
 
+    /// <summary>
+    /// A gap is shown until the missing movements are imported and disappears afterwards, so that the user sees which
+    /// statement is still missing.
+    /// </summary>
     [Fact]
     public async Task Gap_is_shown_until_the_missing_movements_are_imported()
     {
@@ -35,6 +52,10 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Empty(await GetGapsAsync(client, "Giro"));
     }
 
+    /// <summary>
+    /// Reported balances are compared in pairs in date order, however they were entered, so that each period in which
+    /// money is missing is shown.
+    /// </summary>
     [Fact]
     public async Task Balances_entered_by_hand_are_compared_in_pairs_at_the_end_of_their_days()
     {
@@ -55,6 +76,10 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal(expected, await GetGapsAsync(client, "Giro"));
     }
 
+    /// <summary>
+    /// A transfer closes the gap of the account whose statement shows it and opens one on the other account if the
+    /// amounts differ, so that a missing statement is reported where it is missing.
+    /// </summary>
     [Fact]
     public async Task Transfer_closes_or_causes_a_gap_on_the_other_account()
     {
@@ -72,20 +97,45 @@ public class BalanceGapTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal([new(Day(1), Day(20), -50)], await GetGapsAsync(client, "Sparen"));
     }
 
+    /// <summary>Returns the given day of December 2026.</summary>
+    /// <param name="day">The day of the month.</param>
+    /// <returns>The date.</returns>
     private static DateOnly Day(int day) => new(2026, 12, day);
 
+    /// <summary>Returns a row of the Giro statement that moves the amount to the Sparen account.</summary>
+    /// <param name="date">The booking date in German format.</param>
+    /// <param name="amount">The amount in euros, as text.</param>
+    /// <returns>The row in the bank's CSV format.</returns>
     private static string ToSavings(string date, string amount) =>
         Row(date, "Gebucht", "Erika Beispiel", "Erika Beispiel", "Sparen", "Ausgang", amount, iban: Savings);
 
+    /// <summary>Reports a balance of the account on a day of December 2026.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="name">The name of the account.</param>
+    /// <param name="day">The day of the month.</param>
+    /// <param name="balance">The balance in euros.</param>
     private async Task ReportBalanceAsync(HttpClient client, string name, int day, decimal balance) =>
-        (await PostBalanceAsync(client, (await GetAccountAsync(client, name)).Id, balance, $"2026-12-{day:00}")).EnsureSuccessStatusCode();
+        (await PostBalanceAsync(
+            client, (await GetAccountAsync(client, name)).Id, balance, $"2026-12-{day:00}")).EnsureSuccessStatusCode();
 
-    /// <summary>Returns the gaps in the import summary.</summary>
+    /// <summary>Imports a statement and returns the gaps that the import reports for the account.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="file">The statement.</param>
+    /// <returns>The gaps of the account.</returns>
     private static async Task<Gap[]> ImportAsync(HttpClient client, byte[] file) =>
         (await TestApi.ImportAsync<Summary>(client, file)).BalanceGaps;
 
-    private async Task<Gap[]> GetGapsAsync(HttpClient client, string name) => (await GetAccountAsync(client, name)).BalanceGaps;
+    /// <summary>Returns the gaps of the named account in the overview.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="name">The name of the account.</param>
+    /// <returns>The gaps of the account.</returns>
+    private async Task<Gap[]> GetGapsAsync(HttpClient client, string name) =>
+        (await GetAccountAsync(client, name)).BalanceGaps;
 
+    /// <summary>Returns the named account from the overview.</summary>
+    /// <param name="client">The client of the user.</param>
+    /// <param name="name">The name of the account.</param>
+    /// <returns>The account.</returns>
     private async Task<Account> GetAccountAsync(HttpClient client, string name) =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!
         .Accounts.Single(account => account.Name == name);

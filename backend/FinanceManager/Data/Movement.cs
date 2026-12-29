@@ -9,11 +9,14 @@ namespace FinanceManager.Data;
 /// </summary>
 public class Movement
 {
+    /// <summary>The database key of the movement.</summary>
     public int Id { get; set; }
+    /// <summary>The sides of the movement, one for each registered account that it touches.</summary>
     public List<MovementSide> Sides { get; } = [];
 
     /// <summary>Always null for a transfer. Set it together with <see cref="CategorizedBy"/>.</summary>
     public int? CategoryId { get; set; }
+    /// <summary>The category of the movement, or null if it has none.</summary>
     public Category? Category { get; set; }
 
     /// <summary>Null if and only if there is no category.</summary>
@@ -40,7 +43,9 @@ public class Movement
 [JsonConverter(typeof(JsonStringEnumConverter<Categorizer>))]
 public enum Categorizer
 {
+    /// <summary>A user assigned the category by hand.</summary>
     User,
+    /// <summary>The AI assigned the category.</summary>
     Ai,
 }
 
@@ -49,13 +54,19 @@ public enum Categorizer
 [Index(nameof(AccountId), nameof(BookingDate))]
 public class MovementSide
 {
+    /// <summary>The id of the movement that this side belongs to.</summary>
     public int MovementId { get; set; }
+    /// <summary>The movement that this side belongs to.</summary>
     public Movement Movement { get; set; } = null!;
 
+    /// <summary>The id of the account that sees the movement.</summary>
     public int AccountId { get; set; }
+    /// <summary>The account that sees the movement.</summary>
     public Account Account { get; set; } = null!;
 
+    /// <summary>The day on which the bank recorded the movement on this account.</summary>
     public DateOnly BookingDate { get; set; }
+    /// <summary>The day from which the bank counts the movement for interest.</summary>
     public DateOnly ValueDate { get; set; }
 
     /// <summary>Announced by the bank but not final. Booked balances leave such a movement out.</summary>
@@ -65,6 +76,7 @@ public class MovementSide
     [Precision(18, 2)]
     public decimal Amount { get; set; }
 
+    /// <summary>The other party: the external counterparty, or the other account's name in a transfer.</summary>
     public required string Counterparty { get; set; }
 
     /// <summary>
@@ -74,6 +86,7 @@ public class MovementSide
     /// </summary>
     public required string? CounterpartyIban { get; set; }
 
+    /// <summary>The purpose text of the movement, as the statement gives it.</summary>
     public required string Purpose { get; set; }
 
     /// <summary>

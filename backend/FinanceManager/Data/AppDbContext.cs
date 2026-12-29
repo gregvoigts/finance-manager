@@ -8,15 +8,23 @@ namespace FinanceManager.Data;
 /// <param name="options">How to connect to the database.</param>
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
+    /// <summary>The users of the app.</summary>
     public DbSet<User> Users => Set<User>();
+    /// <summary>The bank accounts of all users.</summary>
     public DbSet<Account> Accounts => Set<Account>();
+    /// <summary>The IBANs of all accounts.</summary>
     public DbSet<AccountIban> AccountIbans => Set<AccountIban>();
+    /// <summary>The balances reported for the accounts, by date.</summary>
     public DbSet<ReportedBalance> ReportedBalances => Set<ReportedBalance>();
+    /// <summary>The movements, which are seen through their sides.</summary>
     public DbSet<Movement> Movements => Set<Movement>();
+    /// <summary>The sides of the movements, one for each account that sees one.</summary>
     public DbSet<MovementSide> MovementSides => Set<MovementSide>();
 
+    /// <summary>The categories of all users.</summary>
     public DbSet<Category> Categories => Set<Category>();
 
+    /// <summary>The LLM settings of the users, one row for each user who has set them.</summary>
     public DbSet<AiSettings> AiSettings => Set<AiSettings>();
 
     /// <summary>The session signing keys, kept here so that sessions survive replacing the app container.</summary>

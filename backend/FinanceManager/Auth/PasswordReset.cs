@@ -7,6 +7,8 @@ namespace FinanceManager.Auth;
 public static class PasswordReset
 {
     /// <summary>Asks for the new password and returns the exit code.</summary>
+    /// <param name="db">The database of the app.</param>
+    /// <returns>0 if the password was changed, otherwise 1.</returns>
     public static async Task<int> RunAsync(AppDbContext db)
     {
         Console.Write($"New password (at least {Passwords.MinLength} characters): ");
@@ -28,6 +30,9 @@ public static class PasswordReset
     }
 
     /// <summary>Resets the password of the admin, who is the first user, and returns their name.</summary>
+    /// <param name="db">The database of the app.</param>
+    /// <param name="password">The new password in plain text.</param>
+    /// <returns>The name of the admin, or null if no user exists yet.</returns>
     public static async Task<string?> ResetAsync(AppDbContext db, string password)
     {
         if (await db.Users.OrderBy(user => user.Id).FirstOrDefaultAsync() is not { } user)
@@ -41,6 +46,10 @@ public static class PasswordReset
         return user.Name;
     }
 
+    /// <summary>
+    /// Reads a password from the console without showing it. With redirected input it reads one line instead.
+    /// </summary>
+    /// <returns>The typed password, which is empty if nothing was typed.</returns>
     private static string ReadPassword()
     {
         if (Console.IsInputRedirected)

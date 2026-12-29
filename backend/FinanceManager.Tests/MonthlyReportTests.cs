@@ -319,11 +319,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
                 row.Total);
         }
 
-        /// <summary>Checks the year and each month of a row.</summary>
-        /// <param name="filters">The filters that the row's links set beside period and accounts.</param>
-        /// <param name="months">The row's twelve amounts in euros, negative for expenses.</param>
-        /// <param name="total">The row's amount for the year.</param>
-        /// <returns>A task that ends with the checks.</returns>
+        // Checks the year and each month of a row, with the filters that the row's links set.
         async Task AssertRowAsync(string filters, decimal[] months, decimal total)
         {
             await AssertAmountAsync(filters, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), total);
@@ -334,12 +330,7 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
             }
         }
 
-        /// <summary>Checks that the list adds up to one amount.</summary>
-        /// <param name="filters">The filters beside period and accounts.</param>
-        /// <param name="from">The first day of the period.</param>
-        /// <param name="to">The last day of the period.</param>
-        /// <param name="expected">The amount in the report in euros, negative for expenses.</param>
-        /// <returns>A task that ends with the check.</returns>
+        // Checks that the list adds up to one amount for the filters, period and accounts.
         async Task AssertAmountAsync(string filters, DateOnly from, DateOnly to, decimal expected)
         {
             Entry[] entries = await ListAsync(
