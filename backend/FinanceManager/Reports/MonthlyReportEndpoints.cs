@@ -9,8 +9,10 @@ namespace FinanceManager.Reports;
 public static class MonthlyReportEndpoints
 {
     /// <summary>One amount for each month from January to December.</summary>
+    /// <param name="Months">Twelve amounts in euros from January to December.</param>
     private record Row(decimal[] Months)
     {
+        /// <summary>The sum of the months.</summary>
         public decimal Total => Months.Sum();
     }
 
@@ -33,6 +35,8 @@ public static class MonthlyReportEndpoints
     private record CategoryRow(
         int Id, string Name, string Icon, decimal[] Months, SubcategoryRow[] Subcategories) : Row(Months);
 
+    /// <summary>Adds the endpoint for the report.</summary>
+    /// <param name="api">The routes that require a login.</param>
     public static void MapMonthlyReport(this IEndpointRouteBuilder api) => api.MapGet("/monthly-report", GetAsync);
 
     /// <summary>
@@ -125,10 +129,13 @@ public static class MonthlyReportEndpoints
         };
     }
 
+    /// <summary>Adds up the amounts of each month.</summary>
+    /// <param name="amounts">Pairs of a month from 1 to 12 and an amount in euros.</param>
+    /// <returns>Twelve sums from January to December, zero for a month without amounts.</returns>
     private static decimal[] ByMonth(IEnumerable<(int Month, decimal Amount)> amounts)
     {
         var months = new decimal[12];
-        foreach (var (month, amount) in amounts)
+        foreach ((int month, decimal amount) in amounts)
         {
             months[month - 1] += amount;
         }
@@ -136,6 +143,9 @@ public static class MonthlyReportEndpoints
         return months;
     }
 
+    /// <summary>Adds up several rows month by month.</summary>
+    /// <param name="rows">Rows of twelve amounts in euros from January to December.</param>
+    /// <returns>Twelve sums from January to December.</returns>
     private static decimal[] Add(IEnumerable<IEnumerable<decimal>> rows) =>
         ByMonth(rows.SelectMany(row => row.Select((amount, index) => (index + 1, amount))));
 }

@@ -21,7 +21,9 @@ public class AiSettings
     /// <summary>The user these settings belong to. Also the key.</summary>
     public int UserId { get; set; }
 
-    /// <summary>The base URL of an OpenAI-compatible API, usually ending in <c>/v1</c>, without a trailing slash.</summary>
+    /// <summary>
+    /// The base URL of an OpenAI-compatible API, usually ending in <c>/v1</c>, without a trailing slash.
+    /// </summary>
     public required string Url { get; set; }
 
     /// <summary>The name of the model, exactly as the endpoint knows it.</summary>

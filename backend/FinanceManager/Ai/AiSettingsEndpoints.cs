@@ -83,7 +83,8 @@ public static class AiSettingsEndpoints
             || uri.UserInfo + uri.Query + uri.Fragment != "")
         {
             return Results.Problem(
-                "Die Adresse muss mit http:// oder https:// beginnen und darf weder Zugangsdaten noch ? oder # enthalten.",
+                "Die Adresse muss mit http:// oder https:// beginnen "
+                + "und darf weder Zugangsdaten noch ? oder # enthalten.",
                 statusCode: 400);
         }
 
@@ -151,7 +152,8 @@ public static class AiSettingsEndpoints
         else if (apiKey is null && settings.ApiKey is not null && settings.Url != url)
         {
             return Results.Problem(
-                "Der gespeicherte API-Schlüssel gilt nur für die bisherige Adresse. Gib ihn für die neue Adresse erneut ein oder entferne ihn.",
+                "Der gespeicherte API-Schlüssel gilt nur für die bisherige Adresse. "
+                + "Gib ihn für die neue Adresse erneut ein oder entferne ihn.",
                 statusCode: 400);
         }
 
@@ -209,9 +211,9 @@ public static class AiSettingsEndpoints
                 ? Results.Problem(ChatCompletionsClient.InvalidResponse, statusCode: 502)
                 : Results.NoContent();
         }
-        catch (AiException e)
+        catch (AiException exception)
         {
-            return Results.Problem(e.Message, statusCode: 502);
+            return Results.Problem(exception.Message, statusCode: 502);
         }
     }
 }

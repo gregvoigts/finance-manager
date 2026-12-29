@@ -15,9 +15,13 @@ namespace FinanceManager.Tests;
 /// <param name="app">The app under test.</param>
 public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
 {
+    /// <summary>A valid URL, where no test sends a request.</summary>
     private const string Url = "http://ai.example:1234/v1";
+
+    /// <summary>An API key that must not appear anywhere.</summary>
     private const string Key = "sk-very-secret";
 
+    /// <summary>Cancels the requests when the test is stopped.</summary>
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
     /// <summary>Checks the defaults, and that only their user gets saved settings back, without the key.</summary>
@@ -25,9 +29,8 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     [Fact]
     public async Task Settings_are_saved_per_user_and_the_key_is_never_returned()
     {
-        await app.CreateLoggedInClientAsync();
-        HttpClient client = await NewUserAsync();
-        HttpClient other = await NewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
+        HttpClient other = await app.LogInAsNewUserAsync();
         const string Defaults =
             """{"url":"","model":"","hasApiKey":false,"confidenceThreshold":70"""
             + ""","examplesPerTransaction":5,"transactionsPerRequest":10,"timeLimitMinutes":10}""";
@@ -73,8 +76,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task Senseless_numbers_are_refused_with_an_explanation(
         string property, string value, string explanation)
     {
-        await app.CreateLoggedInClientAsync();
-        HttpClient client = await NewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         using var content = new StringContent(
             $$"""{"url":"{{Url}}","model":"m","{{property}}":{{value}}}""", Encoding.UTF8, "application/json");
 
@@ -92,8 +94,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task The_largest_accepted_numbers_work()
     {
         await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
-        await app.CreateLoggedInClientAsync();
-        HttpClient client = await NewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
 
         await SaveAsync(
             client, new { endpoint.Url, Model = "m", ExamplesPerTransaction = int.MaxValue, TimeLimitMinutes = 71582 });
@@ -101,6 +102,14 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         await TestAsync(client);
     }
 
+    /// <summary>
+    /// Checks that settings which cannot work or would leak credentials are refused with an explanation.
+    /// </summary>
+    /// <param name="url">The URL to send.</param>
+    /// <param name="model">The model to send.</param>
+    /// <param name="apiKey">The key to send, or null for none.</param>
+    /// <param name="confidenceThreshold">The threshold to send, in percent.</param>
+    /// <returns>A task that ends with the test.</returns>
     [Theory]
     [InlineData("", "m", null, 70)]
     [InlineData("ai.example/v1", "m", null, 70)]
@@ -115,23 +124,23 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(Url, "m", null, 101)]
     public async Task Invalid_settings_are_refused(string url, string model, string? apiKey, int confidenceThreshold)
     {
-        await app.CreateLoggedInClientAsync();
-        var client = await NewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
 
-        var response = await PutAsync(client, new { url, model, apiKey, confidenceThreshold });
+        HttpResponseMessage response = await PutAsync(client, new { url, model, apiKey, confidenceThreshold });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("\"detail\":", await response.Content.ReadAsStringAsync(CancellationToken));
         Assert.Contains("\"url\":\"\"", await GetAsync(client));
     }
 
+    /// <summary>Checks which key the AI service receives after each change of the settings.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task A_stored_key_can_be_kept_replaced_and_removed_but_not_carried_over_to_another_url()
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
-        await using var otherEndpoint = await FakeAiEndpoint.StartAsync();
-        await app.CreateLoggedInClientAsync();
-        var client = await NewUserAsync();
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        await using FakeAiEndpoint otherEndpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
 
         await SaveAsync(client, new { endpoint.Url, Model = "a", ApiKey = Key });
         await SaveAsync(client, new { endpoint.Url, Model = "b" });
@@ -139,7 +148,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         await SaveAsync(client, new { endpoint.Url, Model = "b", ApiKey = "replaced" });
         await TestAsync(client);
 
-        var moved = await PutAsync(client, new { otherEndpoint.Url, Model = "b" });
+        HttpResponseMessage moved = await PutAsync(client, new { otherEndpoint.Url, Model = "b" });
         Assert.Equal(HttpStatusCode.BadRequest, moved.StatusCode);
         Assert.Contains("API-Schlüssel", await moved.Content.ReadAsStringAsync(CancellationToken));
         await TestAsync(client);
@@ -148,28 +157,36 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Contains("\"hasApiKey\":false", await GetAsync(client));
         await TestAsync(client);
 
-        Assert.Equal([$"Bearer {Key}", "Bearer replaced", "Bearer replaced"], endpoint.Requests.Select(r => r.Authorization));
-        Assert.Equal([null], otherEndpoint.Requests.Select(r => r.Authorization));
+        Assert.Equal(
+            [$"Bearer {Key}", "Bearer replaced", "Bearer replaced"],
+            endpoint.Requests.Select(request => request.Authorization));
+        Assert.Equal([null], otherEndpoint.Requests.Select(request => request.Authorization));
     }
 
+    /// <summary>Checks the request of the connection test, and that it needs saved settings.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task The_connection_test_asks_the_configured_model()
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
-        await app.CreateLoggedInClientAsync();
-        var client = await NewUserAsync();
-        var unconfigured = await client.PostAsync("/api/ai-settings/test", null, CancellationToken);
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
+        HttpResponseMessage unconfigured = await client.PostAsync("/api/ai-settings/test", null, CancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, unconfigured.StatusCode);
 
         await SaveAsync(client, new { endpoint.Url, Model = "qwen" });
         await TestAsync(client);
 
-        var request = Assert.Single(endpoint.Requests);
+        FakeAiEndpoint.Request request = Assert.Single(endpoint.Requests);
         Assert.Equal("/v1/chat/completions", request.Path);
         Assert.Equal("qwen", request.Body.GetProperty("model").GetString());
         Assert.Equal("user", request.Body.GetProperty("messages")[0].GetProperty("role").GetString());
     }
 
+    /// <summary>Checks that each kind of failure has its own explanation and that a redirect is not followed.</summary>
+    /// <param name="status">The status of the response.</param>
+    /// <param name="body">The body of the response.</param>
+    /// <param name="explanation">A part of the expected message.</param>
+    /// <returns>A task that ends with the test.</returns>
     [Theory]
     [InlineData(401, "", "API-Schlüssel")]
     [InlineData(404, "", "Modell")]
@@ -181,7 +198,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(200, "{\"choices\":[{\"message\":{\"content\":null}}]}", "keine gültige Antwort")]
     public async Task The_connection_test_explains_a_failed_answer(int status, string body, string explanation)
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
         endpoint.Respond = context =>
         {
             context.Response.StatusCode = status;
@@ -193,11 +210,13 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Single(endpoint.Requests);
     }
 
+    /// <summary>Checks the explanation if nothing listens at the URL.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task The_connection_test_explains_an_unreachable_endpoint()
     {
-        var endpoint = await FakeAiEndpoint.StartAsync();
-        var url = endpoint.Url;
+        FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        string url = endpoint.Url;
         await endpoint.DisposeAsync();
 
         Assert.Contains("nicht erreichbar", await GetTestErrorAsync(app, url));
@@ -219,19 +238,23 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
 
         Assert.Contains("Zeitlimit", await GetTestErrorAsync(fastApp, endpoint.Url, timeLimitMinutes: 1));
 
-        await app.CreateLoggedInClientAsync();
-        HttpClient client = await LogInAsNewUserAsync(fastApp);
+        HttpClient client = await app.LogInAsNewUserAsync(fastApp);
         await SaveAsync(client, new { endpoint.Url, Model = "m", TimeLimitMinutes = 1000 });
         await TestAsync(client);
     }
 
+    /// <summary>
+    /// Checks that neither the logs nor the error contain the key, even if the AI service repeats it.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task The_key_never_appears_in_logs()
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
         using var logs = new LogRecorder();
-        await using var loggingApp = app.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.AddLogging(logging => logging.AddProvider(logs).AddFilter<LogRecorder>(null, LogLevel.Trace))));
+        await using WebApplicationFactory<Program> loggingApp = app.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddLogging(
+                logging => logging.AddProvider(logs).AddFilter<LogRecorder>(null, LogLevel.Trace))));
 
         endpoint.Respond = context =>
         {
@@ -253,8 +276,7 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task<string> GetTestErrorAsync(
         WebApplicationFactory<Program> host, string url, int timeLimitMinutes = 10)
     {
-        await app.CreateLoggedInClientAsync();
-        HttpClient client = await LogInAsNewUserAsync(host);
+        HttpClient client = await app.LogInAsNewUserAsync(host);
         await SaveAsync(client, new { Url = url, Model = "m", ApiKey = Key, TimeLimitMinutes = timeLimitMinutes });
 
         HttpResponseMessage response = await client.PostAsync("/api/ai-settings/test", null, CancellationToken);
@@ -264,51 +286,58 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         return problem!.Detail!;
     }
 
-    /// <summary>Adds a user and logs in to another instance of the app. The first user must already exist.</summary>
-    /// <param name="host">The app to log in to. It shares the database of the fixture.</param>
-    /// <returns>A client of that app with the new user's session.</returns>
-    private async Task<HttpClient> LogInAsNewUserAsync(WebApplicationFactory<Program> host)
-    {
-        var name = Guid.NewGuid().ToString();
-        await app.AddUserAsync(name);
-        HttpClient client = host.CreateClient();
-        (await client.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, CancellationToken))
-            .EnsureSuccessStatusCode();
-        return client;
-    }
-
+    /// <summary>Runs the connection test, which must succeed.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <returns>A task that ends with the check.</returns>
     private static async Task TestAsync(HttpClient client) => Assert.Equal(
-        HttpStatusCode.NoContent, (await client.PostAsync("/api/ai-settings/test", null, CancellationToken)).StatusCode);
+        HttpStatusCode.NoContent,
+        (await client.PostAsync("/api/ai-settings/test", null, CancellationToken)).StatusCode);
 
-    private async Task<HttpClient> NewUserAsync()
-    {
-        var name = Guid.NewGuid().ToString();
-        await app.AddUserAsync(name);
-        return await app.LogInAsync(name);
-    }
+    /// <summary>Reads the saved settings.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <returns>The settings as JSON.</returns>
+    private static Task<string> GetAsync(HttpClient client) =>
+        client.GetStringAsync("/api/ai-settings", CancellationToken);
 
-    private static Task<string> GetAsync(HttpClient client) => client.GetStringAsync("/api/ai-settings", CancellationToken);
-
+    /// <summary>Saves settings, which must be accepted.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="settings">The settings to send. Missing ones get their defaults.</param>
+    /// <returns>A task that ends when the settings are saved.</returns>
     private static async Task SaveAsync(HttpClient client, object settings) =>
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(client, settings)).StatusCode);
 
+    /// <summary>Asks to save settings.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="settings">The settings to send. Missing ones get their defaults.</param>
+    /// <returns>The answer, which can be a refusal.</returns>
     private static Task<HttpResponseMessage> PutAsync(HttpClient client, object settings) =>
         client.PutAsJsonAsync("/api/ai-settings", settings, CancellationToken);
 
+    /// <summary>Remembers everything the app logs, at every level.</summary>
     private sealed class LogRecorder : ILoggerProvider, ILogger
     {
+        /// <summary>The messages with their exceptions, oldest first.</summary>
         public ConcurrentQueue<string> Entries { get; } = [];
 
+        /// <inheritdoc/>
         public ILogger CreateLogger(string categoryName) => this;
 
+        /// <inheritdoc/>
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
+        /// <inheritdoc/>
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <inheritdoc/>
         public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
             Entries.Enqueue($"{formatter(state, exception)} {exception}");
 
+        /// <inheritdoc/>
         public void Dispose()
         {
         }

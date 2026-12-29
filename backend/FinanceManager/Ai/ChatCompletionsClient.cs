@@ -29,7 +29,8 @@ public class ChatCompletionsClient(HttpClient http, TimeProvider time)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{settings.Url}/chat/completions")
         {
-            Content = JsonContent.Create(new { settings.Model, Messages = new[] { new { Role = "user", Content = prompt } } }),
+            Content = JsonContent.Create(
+                new { settings.Model, Messages = new[] { new { Role = "user", Content = prompt } } }),
         };
         if (settings.ApiKey is not null)
         {
@@ -37,7 +38,8 @@ public class ChatCompletionsClient(HttpClient http, TimeProvider time)
         }
 
         using var timeLimit = new CancellationTokenSource(TimeSpan.FromMinutes(settings.TimeLimitMinutes), time);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeLimit.Token, cancellationToken);
+        using CancellationTokenSource stop =
+            CancellationTokenSource.CreateLinkedTokenSource(timeLimit.Token, cancellationToken);
         try
         {
             using HttpResponseMessage response = await http.SendAsync(request, stop.Token);
@@ -50,28 +52,32 @@ public class ChatCompletionsClient(HttpClient http, TimeProvider time)
             JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(stop.Token);
             return body.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
         }
-        catch (OperationCanceledException e)
+        catch (OperationCanceledException exception)
             when (timeLimit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new AiException(
-                "Der KI-Dienst hat nicht rechtzeitig geantwortet. Erhöhe das Zeitlimit in den KI-Einstellungen oder nimm ein schnelleres Modell.",
-                e);
+                "Der KI-Dienst hat nicht rechtzeitig geantwortet. "
+                + "Erhöhe das Zeitlimit in den KI-Einstellungen oder nimm ein schnelleres Modell.",
+                exception);
         }
         // The other time limit is the one for connecting, for which a longer time limit in the settings would not help.
-        catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new AiException(
-                "Der KI-Dienst ist nicht erreichbar. Entweder ist die Adresse falsch, oder eine Firewall blockiert die Verbindung.",
-                e);
+                "Der KI-Dienst ist nicht erreichbar. "
+                + "Entweder ist die Adresse falsch, oder eine Firewall blockiert die Verbindung.",
+                exception);
         }
-        catch (HttpRequestException e)
+        catch (HttpRequestException exception)
         {
-            throw new AiException("Der KI-Dienst ist nicht erreichbar. Prüfe, ob er läuft und ob die Adresse stimmt.", e);
+            throw new AiException(
+                "Der KI-Dienst ist nicht erreichbar. Prüfe, ob er läuft und ob die Adresse stimmt.", exception);
         }
         // Thrown by the JSON calls above when the body is not JSON or has another structure.
-        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
+        catch (Exception exception) when (exception
+            is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
         {
-            throw new AiException(InvalidResponse, e);
+            throw new AiException(InvalidResponse, exception);
         }
     }
 

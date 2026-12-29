@@ -13,7 +13,12 @@ export interface Category {
   transactionCount: number
 }
 
-/** The user's categories, each parent directly followed by its subcategories. */
+/**
+ * Loads the user's categories, when the component appears and on request.
+ *
+ * @returns The categories, each parent directly followed by its subcategories, or undefined until they are loaded; the
+ * message of the last attempt if it failed; and `reload`, which loads them again and never rejects.
+ */
 export function useCategories() {
   const [categories, setCategories] = useState<Category[]>()
   const [error, setError] = useState<string>()

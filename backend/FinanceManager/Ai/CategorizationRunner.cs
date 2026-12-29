@@ -10,7 +10,8 @@ namespace FinanceManager.Ai;
 /// </summary>
 /// <param name="scopes">Creates the services for each request to the AI.</param>
 /// <param name="logger">Receives unexpected errors.</param>
-public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<CategorizationRunner> logger) : IHostedService
+public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<CategorizationRunner> logger)
+    : IHostedService
 {
     /// <summary>The state of the categorization for one user.</summary>
     private sealed class Run
@@ -116,14 +117,15 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         {
         }
         // shortcut: a request the endpoint always fails on blocks the later ones; skip it if that ever happens.
-        catch (AiException e)
+        catch (AiException exception)
         {
-            error = e.Message;
+            error = exception.Message;
         }
-        catch (Exception e)
+        catch (Exception exception)
         {
-            logger.LogError(e, "The AI categorization failed.");
-            error = "Die KI-Zuordnung ist wegen eines unerwarteten Fehlers abgebrochen. Das Protokoll der App nennt den Grund.";
+            logger.LogError(exception, "The AI categorization failed.");
+            error = "Die KI-Zuordnung ist wegen eines unerwarteten Fehlers abgebrochen. "
+                + "Das Protokoll der App nennt den Grund.";
         }
 
         lock (_runs)
@@ -216,12 +218,17 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
                 : "Trage in den KI-Einstellungen ein anderes Modell ein und starte die Zuordnung erneut.");
         }
 
-        foreach ((int number, int categoryId, int confidence) in entries)
+        foreach (CategorizationPrompt.Categorization entry in entries)
         {
-            if (number >= 1 && number <= transactions.Count)
+            if (entry.Number >= 1 && entry.Number <= transactions.Count)
             {
                 await SaveAsync(
-                    db, userId, transactions[number - 1].MovementId, categoryId, confidence, cancellationToken);
+                    db,
+                    userId,
+                    transactions[entry.Number - 1].MovementId,
+                    entry.CategoryId,
+                    entry.Confidence,
+                    cancellationToken);
             }
         }
 
@@ -239,7 +246,12 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <returns>A task that ends when the change is committed.</returns>
     private static async Task SaveAsync(
-        AppDbContext db, int userId, int movementId, int categoryId, int confidence, CancellationToken cancellationToken)
+        AppDbContext db,
+        int userId,
+        int movementId,
+        int categoryId,
+        int confidence,
+        CancellationToken cancellationToken)
     {
         // Without the lock, the update could miss a conversion into a transfer that is not committed yet.
         await using IDbContextTransaction exclusive = await db.BeginExclusiveAsync(userId, cancellationToken);

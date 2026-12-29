@@ -73,26 +73,32 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         Assert.False(await db.Categories.AnyAsync(_cancellationToken));
     }
 
+    /// <summary>Checks the life of a category, and that unusable names and unknown categories are refused.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Category_can_be_created_renamed_moved_and_deleted()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var home = await CreateCategoryAsync(client, " Wohnen ");
-        var car = await CreateCategoryAsync(client, "Auto");
-        var fuel = await CreateCategoryAsync(client, "Tanken", home);
-        Assert.Equal([(car, "Auto", null), (fuel, "Tanken", home), (home, "Wohnen", null)], await DescribeAsync(client));
+        HttpClient client = await app.LogInAsNewUserAsync();
+        int home = await CreateCategoryAsync(client, " Wohnen ");
+        int car = await CreateCategoryAsync(client, "Auto");
+        int fuel = await CreateCategoryAsync(client, "Tanken", home);
+        Assert.Equal(
+            [(car, "Auto", null), (fuel, "Tanken", home), (home, "Wohnen", null)], await DescribeAsync(client));
 
         await AssertStatusAsync(HttpStatusCode.NoContent, PutAsync(client, fuel, "Benzin", car));
-        Assert.Equal([(car, "Auto", null), (fuel, "Benzin", car), (home, "Wohnen", null)], await DescribeAsync(client));
+        Assert.Equal(
+            [(car, "Auto", null), (fuel, "Benzin", car), (home, "Wohnen", null)], await DescribeAsync(client));
 
         // Its subcategory moves to the top level.
-        await AssertStatusAsync(HttpStatusCode.NoContent, client.DeleteAsync($"/api/categories/{car}", _cancellationToken));
+        await AssertStatusAsync(
+            HttpStatusCode.NoContent, client.DeleteAsync($"/api/categories/{car}", _cancellationToken));
         Assert.Equal([(fuel, "Benzin", null), (home, "Wohnen", null)], await DescribeAsync(client));
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(client, " "));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PutAsync(client, home, new string('x', 101)));
         await AssertStatusAsync(HttpStatusCode.NotFound, PutAsync(client, car, "Auto"));
-        await AssertStatusAsync(HttpStatusCode.NotFound, client.DeleteAsync($"/api/categories/{car}", _cancellationToken));
+        await AssertStatusAsync(
+            HttpStatusCode.NotFound, client.DeleteAsync($"/api/categories/{car}", _cancellationToken));
     }
 
     /// <summary>Checks that an icon is saved, changed and returned, also for subcategories and several times.</summary>
@@ -141,14 +147,16 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         Assert.Equal(("Wohnen", "home"), (unchanged.Name, unchanged.Icon));
     }
 
+    /// <summary>Checks that no change can put a category below a subcategory or below itself.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Third_level_is_refused()
     {
-        var client = await app.LogInAsNewUserAsync();
-        var top = await CreateCategoryAsync(client, "A");
-        var sub = await CreateCategoryAsync(client, "B", top);
-        var other = await CreateCategoryAsync(client, "C");
-        var before = await DescribeAsync(client);
+        HttpClient client = await app.LogInAsNewUserAsync();
+        int top = await CreateCategoryAsync(client, "A");
+        int sub = await CreateCategoryAsync(client, "B", top);
+        int other = await CreateCategoryAsync(client, "C");
+        (int, string, int?)[] before = await DescribeAsync(client);
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(client, "D", sub));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PutAsync(client, other, "C", sub));
@@ -159,35 +167,46 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         Assert.Equal(before, await DescribeAsync(client));
     }
 
+    /// <summary>
+    /// Checks that moves at the same time neither fail unexpectedly nor create a third level together.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Simultaneous_moves_cannot_create_a_third_level()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         for (var i = 0; i < 10; i++)
         {
-            var a = await CreateCategoryAsync(client, "A");
-            var b = await CreateCategoryAsync(client, "B");
-            var responses = await Task.WhenAll(
-                PutAsync(client, a, "A", b), PutAsync(client, b, "B", a), PostAsync(client, "C", a), PostAsync(client, "D", b));
+            int first = await CreateCategoryAsync(client, "A");
+            int second = await CreateCategoryAsync(client, "B");
+            HttpResponseMessage[] responses = await Task.WhenAll(
+                PutAsync(client, first, "A", second),
+                PutAsync(client, second, "B", first),
+                PostAsync(client, "C", first),
+                PostAsync(client, "D", second));
             Assert.All(responses, response => Assert.True((int)response.StatusCode < 500));
         }
 
-        var parents = (await ListAsync(client)).ToDictionary(c => c.Id, c => c.ParentId);
+        Dictionary<int, int?> parents = (await ListAsync(client))
+            .ToDictionary(category => category.Id, category => category.ParentId);
         Assert.All(parents.Values.OfType<int>(), parent => Assert.Null(parents[parent]));
     }
 
+    /// <summary>Checks that a user can neither use, change nor delete another user's category.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Another_users_categories_are_out_of_reach()
     {
-        var owner = await app.LogInAsNewUserAsync();
-        var foreign = await CreateCategoryAsync(owner, "Privat");
-        var client = await app.LogInAsNewUserAsync();
-        var own = await CreateCategoryAsync(client, "Eigene");
+        HttpClient owner = await app.LogInAsNewUserAsync();
+        int foreign = await CreateCategoryAsync(owner, "Privat");
+        HttpClient client = await app.LogInAsNewUserAsync();
+        int own = await CreateCategoryAsync(client, "Eigene");
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(client, "Unter", foreign));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PutAsync(client, own, "Eigene", foreign));
         await AssertStatusAsync(HttpStatusCode.NotFound, PutAsync(client, foreign, "Gekapert"));
-        await AssertStatusAsync(HttpStatusCode.NotFound, client.DeleteAsync($"/api/categories/{foreign}", _cancellationToken));
+        await AssertStatusAsync(
+            HttpStatusCode.NotFound, client.DeleteAsync($"/api/categories/{foreign}", _cancellationToken));
 
         Assert.Equal([(own, "Eigene", null)], await DescribeAsync(client));
         Assert.Equal([(foreign, "Privat", null)], await DescribeAsync(owner));
@@ -214,12 +233,22 @@ public class CategoryTests(AppFixture app, PostgresFixture postgres) : IClassFix
         HttpClient client, int id, string name, int? parentId = null, string? icon = "tag") =>
         client.PutAsJsonAsync($"/api/categories/{id}", new { name, parentId, icon }, _cancellationToken);
 
+    /// <summary>Lists the categories.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <returns>The categories in the order of the app.</returns>
     private async Task<Category[]> ListAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<Category[]>("/api/categories", _cancellationToken))!;
 
+    /// <summary>Lists what the tests of names and levels compare.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <returns>The id, name and parent of each category in the order of the app.</returns>
     private async Task<(int, string, int?)[]> DescribeAsync(HttpClient client) =>
-        [.. (await ListAsync(client)).Select(c => (c.Id, c.Name, c.ParentId))];
+        [.. (await ListAsync(client)).Select(category => (category.Id, category.Name, category.ParentId))];
 
+    /// <summary>Checks the status of an answer.</summary>
+    /// <param name="expected">The expected status.</param>
+    /// <param name="response">The request, which may still be running.</param>
+    /// <returns>A task that ends with the check.</returns>
     private static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> response) =>
         Assert.Equal(expected, (await response).StatusCode);
 }

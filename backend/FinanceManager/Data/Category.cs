@@ -1,6 +1,8 @@
 namespace FinanceManager.Data;
 
-/// <summary>A user's label for the purpose of transactions. There are at most two levels: a parent has no parent.</summary>
+/// <summary>
+/// A user's label for the purpose of transactions. There are at most two levels: a parent has no parent.
+/// </summary>
 public class Category
 {
     /// <summary>

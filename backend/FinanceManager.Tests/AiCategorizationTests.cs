@@ -14,6 +14,7 @@ namespace FinanceManager.Tests;
 /// <param name="app">The app under test.</param>
 public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 {
+    /// <summary>The IBAN of the account "Sparen".</summary>
     private const string Savings = "DE75512108001245126199";
 
     /// <summary>How long to wait for something that happens in the background.</summary>
@@ -129,7 +130,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         await WaitForEndAsync(client);
 
         Assert.Equal(2, endpoint.Requests.Count);
-        Assert.Equal(["model", "messages"], endpoint.Requests[1].Body.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(
+            ["model", "messages"], endpoint.Requests[1].Body.EnumerateObject().Select(property => property.Name));
         Assert.Contains("""
             {"number":1,"counterparty":"Rewe Süd","purpose":"Obst","amount":12.50,"direction":"outgoing"}
             """, GetPrompt(endpoint, 0));
@@ -137,11 +139,13 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         // Without the purposes of the older transactions.
         string examples = string.Join(
             ",",
-            new[] { "Rewe Süd", "REWE Markt 6", "REWE Markt 5", "REWE Markt 4", "REWE Markt 3" }.Select(counterparty => $$"""{"counterparty":"{{counterparty}}","category":{{food}}}"""));
+            new[] { "Rewe Süd", "REWE Markt 6", "REWE Markt 5", "REWE Markt 4", "REWE Markt 3" }
+                .Select(counterparty => $$"""{"counterparty":"{{counterparty}}","category":{{food}}}"""));
         Assert.Equal(
             """{"transactions":[{"number":1"""
             + ""","counterparty":"Rewe Süd","purpose":"Pfand \"zurück\"","amount":3.00,"direction":"incoming"}]"""
-            + $$""","categories":[{"id":{{fun}},"name":"Freizeit","parent":null},{"id":{{food}},"name":"Einkäufe","parent":null},"""
+            + $$""","categories":[{"id":{{fun}},"name":"Freizeit","parent":null}"""
+            + $$""",{"id":{{food}},"name":"Einkäufe","parent":null},"""
             + $$"""{"id":{{other}},"name":"Sonstiges","parent":"Einkäufe"}],"examples":[{{examples}}]}""",
             prompt[prompt.IndexOf("{\"transactions\"", StringComparison.Ordinal)..]);
         // The IBANs of the account and the counterparty, the balance and the account's name.
@@ -211,7 +215,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
         await ImportAsync(
             client,
-            [.. "ABCDE".Select((purpose, index) => Out("10.12.26", $"Laden {purpose}", $"-{index + 1}", $"{purpose}"))]);
+            [.. "ABCDE".Select((purpose, index) =>
+                Out("10.12.26", $"Laden {purpose}", $"-{index + 1}", $"{purpose}"))]);
 
         Assert.Null(await WaitForEndAsync(client));
         JsonElement[][] requests = [.. Enumerable.Range(0, endpoint.Requests.Count)
@@ -316,7 +321,9 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData(""", {"transaction": "\ud800", "category": ID, "confidence": 90}""")]
     [InlineData(""", {"transaction": 0, "category": ID, "confidence": 90}""")]
     [InlineData(""", {"transaction": 3, "category": ID, "confidence": 90}""")]
-    [InlineData(""", {"transaction": 2, "category": ID, "confidence": 90}, {"transaction": 2, "category": ID, "confidence": 9}""")]
+    [InlineData(
+        """, {"transaction": 2, "category": ID, "confidence": 90}, """
+        + """{"transaction": 2, "category": ID, "confidence": 9}""")]
     [InlineData(""", {"transaction": 2, "category": ID, "confidence": 90}, {"transaction": 2, "category": "?"}""")]
     [InlineData(", 2, null, [{}]")]
     [InlineData(""", {"transaction": 2, "category": ID, "confidence": 90""")]
@@ -498,7 +505,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         int food = await CreateCategoryAsync(client, "Lebensmittel");
         int fun = await CreateCategoryAsync(client, "Freizeit");
         await ImportAsync(
-            client, Row("10.12.26", "Gebucht", "Erika Beispiel", "Erika Beispiel", "Rate", "Ausgang", "-100", iban: Savings));
+            client,
+            Row("10.12.26", "Gebucht", "Erika Beispiel", "Erika Beispiel", "Rate", "Ausgang", "-100", iban: Savings));
         await asked.WaitAsync(s_patience, _cancellationToken);
         Assert.True((await GetStatusAsync(client)).Active);
 
@@ -532,10 +540,11 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         }
 
         Assert.Equal(change == "transfer", entries.Single().TransferAccountName is not null);
-        Assert.Equal(change == "user" ? (food, "User", null, false) : (null, null, null, false), Describe(entries.Single()));
+        Assert.Equal(
+            change == "user" ? (food, "User", null, false) : (null, null, null, false), Describe(entries.Single()));
     }
 
-    /// <summary>Checks that an error status ends the run, and that only its user sees it, until a run succeeds.</summary>
+    /// <summary>Checks that an error status ends the run and that only its user sees it until a run succeeds.</summary>
     /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Failing_endpoint_stops_the_run_and_its_error_is_shown_until_a_run_succeeds()
@@ -572,12 +581,7 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         endpoint.Respond = context => Task.Delay(Timeout.Infinite, context.RequestAborted);
         await using WebApplicationFactory<Program> fastApp = app.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(new FastTimers())));
-        await app.CreateLoggedInClientAsync();
-        var name = Guid.NewGuid().ToString();
-        await app.AddUserAsync(name);
-        HttpClient client = fastApp.CreateClient();
-        (await client.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, _cancellationToken))
-            .EnsureSuccessStatusCode();
+        HttpClient client = await app.LogInAsNewUserAsync(fastApp);
         await CreateAccountAsync(client, "Giro", Iban);
         await ConfigureAsync(client, endpoint);
         await CreateCategoryAsync(client, "Freizeit");
@@ -623,7 +627,9 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
 
         string[] purposes = ["Tiere", "Film", "Bier"];
         Assert.Equal(6, endpoint.Requests.Count);
-        Assert.All(purposes.Concat(purposes).Index(), asked => Assert.Contains(asked.Item, GetPrompt(endpoint, asked.Index)));
+        Assert.All(
+            purposes.Concat(purposes).Index(),
+            asked => Assert.Contains(asked.Item, GetPrompt(endpoint, asked.Index)));
     }
 
     /// <summary>Checks that a repetition starts again at the oldest transaction.</summary>
@@ -657,13 +663,12 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
         (Task asked, Action<Func<HttpContext, Task>> release) = Block(endpoint);
         await app.CreateLoggedInClientAsync();
-        var name = Guid.NewGuid().ToString();
+        string name = Guid.NewGuid().ToString();
         await app.AddUserAsync(name);
         int fun;
         await using (WebApplicationFactory<Program> firstApp = app.WithWebHostBuilder(_ => { }))
         {
-            HttpClient before = firstApp.CreateClient();
-            await LogInAsync(before);
+            HttpClient before = await app.LogInAsync(name, firstApp);
             await CreateAccountAsync(before, "Giro", Iban);
             await ConfigureAsync(before, endpoint);
             fun = await CreateCategoryAsync(before, "Freizeit");
@@ -674,17 +679,11 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         }
 
         release(Answer(fun, 90));
-        HttpClient client = app.CreateClient();
-        await LogInAsync(client);
+        HttpClient client = await app.LogInAsync(name);
         Assert.Equal(["Tiere"], await PurposesAsync(client, "?uncategorized=true"));
         (await StartAsync(client)).EnsureSuccessStatusCode();
         Assert.Null(await WaitForEndAsync(client));
         Assert.Equal(["Tiere"], await PurposesAsync(client, "?ai=true"));
-
-        // Logs in to either instance of the app.
-        async Task LogInAsync(HttpClient target) =>
-            (await target.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, _cancellationToken))
-            .EnsureSuccessStatusCode();
     }
 
     /// <summary>Lets the endpoint wait with every answer until it is released with the response to give.</summary>
@@ -693,7 +692,8 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     private static (Task Asked, Action<Func<HttpContext, Task>> Release) Block(FakeAiEndpoint endpoint)
     {
         var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var released = new TaskCompletionSource<Func<HttpContext, Task>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource<Func<HttpContext, Task>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         endpoint.Respond = async context =>
         {
             asked.TrySetResult();

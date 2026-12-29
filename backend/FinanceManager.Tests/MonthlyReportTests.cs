@@ -11,16 +11,29 @@ namespace FinanceManager.Tests;
 /// <param name="app">The app under test.</param>
 public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
 {
+    /// <summary>The IBAN of the account "Sparen".</summary>
     private const string Savings = "DE75512108001245126199";
+
+    /// <summary>The index of November in the months of a row.</summary>
     private const int November = 10;
+
+    /// <summary>The index of December in the months of a row.</summary>
     private const int December = 11;
 
     private readonly CancellationToken _cancellationToken = TestContext.Current.CancellationToken;
 
+    /// <summary>An account in the account list.</summary>
+    /// <param name="Id">The account's id.</param>
+    /// <param name="Name">The account's name.</param>
     private record Account(int Id, string Name);
 
+    /// <summary>The account list.</summary>
+    /// <param name="Accounts">The user's accounts.</param>
     private record Overview(Account[] Accounts);
 
+    /// <summary>A row of the report that stands for no category.</summary>
+    /// <param name="Months">Twelve amounts in euros from January to December.</param>
+    /// <param name="Total">The sum of the months.</param>
     private record Amounts(decimal[] Months, decimal Total);
 
     /// <summary>A top-level category in the report, including its subcategories.</summary>
@@ -36,11 +49,24 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     /// <summary>A subcategory in the report.</summary>
     /// <param name="Id">The subcategory's id, or null for what is assigned to the parent itself.</param>
     /// <param name="Name">The subcategory's name, or null for what is assigned to the parent itself.</param>
-    /// <param name="Icon">The name of the subcategory's icon, or null for what is assigned to the parent itself.</param>
+    /// <param name="Icon">The name of the subcategory's icon, or null for the parent itself.</param>
     /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
     /// <param name="Total">The sum of the months.</param>
     private record SubcategoryRow(int? Id, string? Name, string? Icon, decimal[] Months, decimal Total);
 
+    /// <summary>The report of a year.</summary>
+    /// <param name="Years">The years with transactions, newest first.</param>
+    /// <param name="Year">The year of the report, or null without transactions.</param>
+    /// <param name="Income">The income.</param>
+    /// <param name="Expenses">The expenses as positive amounts.</param>
+    /// <param name="Net">The income minus the expenses.</param>
+    /// <param name="Categories">The top-level categories with transactions.</param>
+    /// <param name="UncategorizedIncome">
+    /// The incoming transactions without a category, or null if there are none.
+    /// </param>
+    /// <param name="UncategorizedExpenses">
+    /// The outgoing transactions without a category, negative, or null if there are none.
+    /// </param>
     private record Report(
         int[] Years, int? Year, Amounts Income, Amounts Expenses, Amounts Net, CategoryRow[] Categories,
         Amounts? UncategorizedIncome, Amounts? UncategorizedExpenses);
@@ -54,40 +80,50 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     /// <param name="Transactions">The matching entries, newest first.</param>
     private record EntryList(Entry[] Transactions);
 
+    /// <summary>Checks that a refund counts as a lower expense, not as income.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Refund_reduces_the_expenses_of_its_category()
     {
-        var client = await CreateAccountsAsync();
-        var clothes = await CreateCategoryAsync(client, "Kleidung");
-        await ImportAsync(client, Giro(Out("10.12.26", "Laden", "-50", "Jacke"), In("12.12.26", "Laden", "20", "Erstattung")));
+        HttpClient client = await CreateAccountsAsync();
+        int clothes = await CreateCategoryAsync(client, "Kleidung");
+        await ImportAsync(
+            client, Giro(Out("10.12.26", "Laden", "-50", "Jacke"), In("12.12.26", "Laden", "20", "Erstattung")));
         await CategorizeAsync(client, "Jacke", clothes);
         await CategorizeAsync(client, "Erstattung", clothes);
 
-        var report = await GetReportAsync(client);
+        Report report = await GetReportAsync(client);
 
         Assert.Equal(-30, report.Categories.Single(row => row.Name == "Kleidung").Months[December]);
         AssertMonth(report, December, income: 0, expenses: 30);
     }
 
+    /// <summary>
+    /// Checks the rows of a category with subcategories, in a month with a deficit and in one with a surplus.
+    /// </summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Subcategories_add_up_to_their_parent_which_counts_as_income_or_expense_as_a_whole()
     {
-        var client = await CreateAccountsAsync();
-        var housing = await CreateCategoryAsync(client, "Haus");
-        var rent = await CreateCategoryAsync(client, "Miete", housing);
-        var sublet = await CreateCategoryAsync(client, "Untermiete", housing);
+        HttpClient client = await CreateAccountsAsync();
+        int housing = await CreateCategoryAsync(client, "Haus");
+        int rent = await CreateCategoryAsync(client, "Miete", housing);
+        int sublet = await CreateCategoryAsync(client, "Untermiete", housing);
         await ImportAsync(client, Giro(
-            Out("10.11.26", "A", "-800", "M11"), In("11.11.26", "B", "300", "U11"), Out("12.11.26", "C", "-25,50", "Lampe"),
-            Out("10.12.26", "A", "-100", "M12"), In("11.12.26", "B", "300", "U12")));
+            Out("10.11.26", "A", "-800", "M11"),
+            In("11.11.26", "B", "300", "U11"),
+            Out("12.11.26", "C", "-25,50", "Lampe"),
+            Out("10.12.26", "A", "-100", "M12"),
+            In("11.12.26", "B", "300", "U12")));
         await CategorizeAsync(client, "M11", rent);
         await CategorizeAsync(client, "M12", rent);
         await CategorizeAsync(client, "U11", sublet);
         await CategorizeAsync(client, "U12", sublet);
         await CategorizeAsync(client, "Lampe", housing);
 
-        var report = await GetReportAsync(client);
+        Report report = await GetReportAsync(client);
 
-        var parent = report.Categories.Single();
+        CategoryRow parent = report.Categories.Single();
         Assert.Equal((-525.5m, 200m, -325.5m), (parent.Months[November], parent.Months[December], parent.Total));
         Assert.Equal(
             [("Miete", -800m, -100m), ("Untermiete", 300m, 300m), (null, -25.5m, 0m)],
@@ -116,13 +152,15 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal([("Miete", "key"), (null, null)], parent.Subcategories.Select(row => (row.Name, row.Icon)));
     }
 
+    /// <summary>Checks that transactions without a category count by their own sign.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Uncategorized_transactions_form_their_own_group_and_are_not_netted()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("10.12.26", "Laden", "-50"), In("12.12.26", "Firma", "2000")));
 
-        var report = await GetReportAsync(client);
+        Report report = await GetReportAsync(client);
 
         Assert.Empty(report.Categories);
         Assert.Equal(2000, report.UncategorizedIncome!.Months[December]);
@@ -130,26 +168,32 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
         AssertMonth(report, December, income: 2000, expenses: 50);
     }
 
+    /// <summary>Checks that neither the value date nor the pending state affects the report.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Booking_date_sets_the_month_and_pending_transactions_count()
     {
-        var client = await CreateAccountsAsync();
-        var valuedLater = Out("30.11.26", "A", "-10").Replace("\"30.11.26\";\"30.11.26\"", "\"30.11.26\";\"01.12.26\"");
+        HttpClient client = await CreateAccountsAsync();
+        string valuedLater = Out("30.11.26", "A", "-10")
+            .Replace("\"30.11.26\";\"30.11.26\"", "\"30.11.26\";\"01.12.26\"");
         await ImportAsync(client, Giro(valuedLater, Out("01.12.26", "B", "-5", status: "Vorgemerkt")));
 
-        var report = await GetReportAsync(client);
+        Report report = await GetReportAsync(client);
 
         AssertMonth(report, November, income: 0, expenses: 10);
         AssertMonth(report, December, income: 0, expenses: 5);
         AssertMonth(report, 0, income: 0, expenses: 0);
     }
 
+    /// <summary>Checks that transfers are neither income nor expenses, whichever accounts are shown.</summary>
+    /// <param name="complete">Whether the statements of both accounts contain the transfer, not only one.</param>
+    /// <returns>A task that ends with the test.</returns>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Transfers_never_count_even_if_one_of_their_accounts_is_hidden(bool complete)
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(
             Row("10.12.26", "Gebucht", "Erika Beispiel", "Erika Beispiel", "Rate", "Ausgang", "-100", iban: Savings),
             Out("10.12.26", "Kino", "-9")));
@@ -159,44 +203,50 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
                 Row("10.12.26", "Gebucht", "Erika Beispiel", "Erika Beispiel", "Rate", "Eingang", "100", iban: Iban)));
         }
 
-        var (giro, savings) = (await GetAccountIdAsync(client, "Giro"), await GetAccountIdAsync(client, "Sparen"));
+        int giro = await GetAccountIdAsync(client, "Giro");
+        int savings = await GetAccountIdAsync(client, "Sparen");
 
         AssertMonth(await GetReportAsync(client), December, income: 0, expenses: 9);
         AssertMonth(await GetReportAsync(client, $"?hiddenAccountId={savings}"), December, income: 0, expenses: 9);
         AssertMonth(await GetReportAsync(client, $"?hiddenAccountId={giro}"), December, income: 0, expenses: 0);
     }
 
+    /// <summary>Checks that hiding accounts removes their amounts, but no years.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Hidden_accounts_do_not_count_and_do_not_change_the_year()
     {
-        var client = await CreateAccountsAsync();
+        HttpClient client = await CreateAccountsAsync();
         await ImportAsync(client, Giro(Out("10.12.26", "Kino", "-9")));
         await ImportAsync(client, CreateForPeriod(
             "01.09.2025 - 20.12.2026", Savings, "20.12.2026", "0", In("31.12.25", "Bank", "3", "Zinsen")));
-        var (giro, savings) = (await GetAccountIdAsync(client, "Giro"), await GetAccountIdAsync(client, "Sparen"));
+        int giro = await GetAccountIdAsync(client, "Giro");
+        int savings = await GetAccountIdAsync(client, "Sparen");
 
-        var newest = await GetReportAsync(client);
+        Report newest = await GetReportAsync(client);
         Assert.Equal([2026, 2025], newest.Years);
         Assert.Equal(2026, newest.Year);
         AssertMonth(newest, December, income: 0, expenses: 9);
         AssertMonth(await GetReportAsync(client, "?year=2025"), December, income: 3, expenses: 0);
 
-        var withoutGiro = await GetReportAsync(client, $"?hiddenAccountId={giro}");
+        Report withoutGiro = await GetReportAsync(client, $"?hiddenAccountId={giro}");
         Assert.Equal(2026, withoutGiro.Year);
         AssertMonth(withoutGiro, December, income: 0, expenses: 0);
 
-        var empty = await GetReportAsync(client, $"?year=2025&hiddenAccountId={giro}&hiddenAccountId={savings}");
+        Report empty = await GetReportAsync(client, $"?year=2025&hiddenAccountId={giro}&hiddenAccountId={savings}");
         Assert.Equal([2026, 2025], empty.Years);
         Assert.Equal(0, empty.Net.Total);
         Assert.Null(empty.UncategorizedIncome);
     }
 
+    /// <summary>Checks that the report of a user without transactions stays empty.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Another_users_transactions_do_not_count()
     {
         await ImportAsync(await CreateAccountsAsync(), Giro(Out("10.12.26", "Kino", "-9")));
 
-        var report = await GetReportAsync(await CreateAccountsAsync());
+        Report report = await GetReportAsync(await CreateAccountsAsync());
 
         Assert.Empty(report.Years);
         Assert.Null(report.Year);
@@ -394,27 +444,48 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     private async Task<string[]> ListPurposesAsync(HttpClient client, string query) =>
         [.. (await ListAsync(client, query)).Select(entry => entry.Purpose)];
 
+    /// <summary>Finds an account.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="name">The name of the account, which must exist.</param>
+    /// <returns>The account's id.</returns>
     private async Task<int> GetAccountIdAsync(HttpClient client, string name) =>
         (await client.GetFromJsonAsync<Overview>("/api/accounts", _cancellationToken))!
             .Accounts.Single(account => account.Name == name).Id;
 
+    /// <summary>Checks the totals of a month, including that net is income minus expenses.</summary>
+    /// <param name="report">The report to check.</param>
+    /// <param name="month">The index of the month, from 0 for January.</param>
+    /// <param name="income">The expected income in euros.</param>
+    /// <param name="expenses">The expected expenses in euros, as a positive amount.</param>
     private static void AssertMonth(Report report, int month, decimal income, decimal expenses) =>
         Assert.Equal(
             (income, expenses, income - expenses),
             (report.Income.Months[month], report.Expenses.Months[month], report.Net.Months[month]));
 
+    /// <summary>Creates a statement of the account "Giro".</summary>
+    /// <param name="rows">The rows of the statement.</param>
+    /// <returns>The file.</returns>
     private static byte[] Giro(params string[] rows) => Create("20.12.2026", "0", rows);
 
+    /// <summary>Creates a statement of the account "Sparen".</summary>
+    /// <param name="rows">The rows of the statement.</param>
+    /// <returns>The file.</returns>
     private static byte[] Sparen(params string[] rows) => CreateFor(Savings, "20.12.2026", "0", rows);
 
+    /// <summary>Creates a user with the accounts "Giro" and "Sparen".</summary>
+    /// <returns>The user's client.</returns>
     private async Task<HttpClient> CreateAccountsAsync()
     {
-        var client = await app.LogInAsNewUserAsync();
+        HttpClient client = await app.LogInAsNewUserAsync();
         await CreateAccountAsync(client, "Giro", Iban);
         await CreateAccountAsync(client, "Sparen", Savings);
         return client;
     }
 
+    /// <summary>Requests the report, which must be accepted.</summary>
+    /// <param name="client">The user's client.</param>
+    /// <param name="query">The filters, starting with a question mark, or empty for none.</param>
+    /// <returns>The report.</returns>
     private async Task<Report> GetReportAsync(HttpClient client, string query = "") =>
         (await client.GetFromJsonAsync<Report>($"/api/monthly-report{query}", _cancellationToken))!;
 }
