@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 
+/** A category as the app lists it. */
 export interface Category {
   id: number
   name: string
+  /** The stored name of its icon, to be shown with `CategoryIcon`. */
+  icon: string
   /** Null at the top level. A parent never has a parent itself. */
   parentId: number | null
   /** Without those of its subcategories. */

@@ -232,6 +232,51 @@ tr:hover > .nameColumn {
   cursor: pointer;
 }
 
+.iconGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.iconGrid label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.iconGrid label:hover {
+  background: var(--line);
+}
+
+.iconGrid label:has(:checked) {
+  background: var(--accent-soft);
+  border-color: var(--mantine-color-anchor);
+  color: var(--mantine-color-anchor);
+}
+
+.iconGrid label:focus-within {
+  outline: 3px solid var(--income);
+  outline-offset: 2px;
+}
+
+/* Covers its icon, so that the browser itself handles clicks, keys and a missing selection. */
+.iconGrid input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .openable {
   cursor: pointer;
 }
