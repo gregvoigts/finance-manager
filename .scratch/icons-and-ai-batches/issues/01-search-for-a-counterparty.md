@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: Search for a counterparty, Icons in gener
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The icon appears in the full and the compact list, also on pending transactions
 - [ ] Transfers and transactions without a counterparty name have no icon

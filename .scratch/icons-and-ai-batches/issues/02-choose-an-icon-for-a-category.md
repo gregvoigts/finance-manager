@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: Icons in general, Category icons: data an
 
 **Blocked by:** 01 (adds the icon package)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The migration gives every category the neutral label icon, and a fitting one to those with a starter name; checked once by hand with a database from before the change that has starter and own categories
 - [ ] New users get the starter categories with the same fitting icons

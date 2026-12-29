@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: AI settings, AI request
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Examples per transaction default to 5 and can be any whole number from 0; the time limit defaults to 10 minutes and can be any whole number from 1
 - [ ] Both are free number inputs; values that are too small, or too large for the number type or the timer, are refused with a German message

@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), section: Expense bar of the overview
 
 **Blocked by:** 03 (the monthly report returns the icons)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] A segment shows icon and name only if both fit completely, otherwise the icon, and nothing if not even that fits
 - [ ] This follows a change of the window's size

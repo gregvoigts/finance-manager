@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: AI settings, AI request, AI answer
 
 **Blocked by:** 05 (larger requests need the longer time limit)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Transactions per request default to 10, also for existing settings, and can be any whole number from 1; other values are refused with a German message
 - [ ] A run sends all uncategorized transactions in requests of that size; the last one may be smaller

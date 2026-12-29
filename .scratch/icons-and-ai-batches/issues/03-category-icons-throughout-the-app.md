@@ -6,7 +6,7 @@ Spec: [spec.md](../spec.md), sections: Category icons: data and API, Category ic
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Icon and name appear in the full transaction list, the menus that assign or filter by a category, the detail panel, the table of the monthly report, and the overview's lists "Letzte Umsätze" and "Zuordnungen prüfen"
 - [ ] The menus can still be searched by the names of category and parent
