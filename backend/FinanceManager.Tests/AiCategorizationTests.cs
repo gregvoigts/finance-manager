@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using static FinanceManager.Tests.TestApi;
 using static FinanceManager.Tests.TestStatement;
 
@@ -114,6 +117,50 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
             prompt[prompt.IndexOf("{\"transaction\"", StringComparison.Ordinal)..]);
         // The IBANs of the account and the counterparty, the balance and the account's name.
         Assert.All([Iban, "DE89", "4711", "Giro"], secret => Assert.DoesNotContain(secret, prompt));
+    }
+
+    /// <summary>
+    /// Checks that a request contains at most the configured number of examples, and that pairs of counterparty and
+    /// category count once, however often the user made them.
+    /// </summary>
+    /// <param name="limit">The configured number of examples per transaction.</param>
+    /// <param name="expected">The expected examples in order, each with the branch of the shop and the category.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(3, "Süd Freizeit,Süd Einkauf,Ost Einkauf")]
+    [InlineData(100, "Süd Freizeit,Süd Einkauf,Ost Einkauf,West Einkauf")]
+    public async Task Request_contains_at_most_the_configured_number_of_different_examples(int limit, string expected)
+    {
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await CreateGiroAsync(null);
+        int food = await CreateCategoryAsync(client, "Einkauf");
+        int fun = await CreateCategoryAsync(client, "Freizeit");
+        await ImportAsync(
+            client,
+            Out("01.12.26", "Rewe West", "-1", "1"),
+            Out("02.12.26", "Rewe Süd", "-1", "2"),
+            Out("03.12.26", "Rewe Süd", "-1", "3"),
+            Out("04.12.26", "Rewe Süd", "-1", "4"),
+            Out("05.12.26", "Rewe Ost", "-1", "5"),
+            Out("06.12.26", "Rewe Ost", "-1", "6"));
+        foreach (string purpose in (string[])["1", "2", "3", "5", "6"])
+        {
+            await CategorizeAsync(client, purpose, food);
+        }
+
+        await CategorizeAsync(client, "4", fun);
+        await ConfigureAsync(client, endpoint, examples: limit);
+
+        await ImportAsync(client, Out("10.12.26", "Rewe Süd", "-1", "Neu"));
+        Assert.Null(await WaitForEndAsync(client));
+
+        string prompt = GetPrompt(endpoint, 0);
+        using var data = JsonDocument.Parse(prompt[prompt.IndexOf("{\"transaction\"", StringComparison.Ordinal)..]);
+        IEnumerable<string> examples = data.RootElement.GetProperty("examples").EnumerateArray().Select(example =>
+            $"{example.GetProperty("counterparty").GetString()!["Rewe ".Length..]} "
+            + (example.GetProperty("category").GetInt32() == fun ? "Freizeit" : "Einkauf"));
+        Assert.Equal(expected, string.Join(",", examples));
     }
 
     [Theory]
@@ -235,6 +282,31 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         (await StartAsync(client)).EnsureSuccessStatusCode();
         Assert.Null(await WaitForEndAsync(client));
         Assert.Equal(["Film", "Tiere"], await PurposesAsync(client, "?ai=true"));
+    }
+
+    /// <summary>Checks that a run ends with an explanation when an answer takes longer than the time limit.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Answer_that_exceeds_the_time_limit_stops_the_run()
+    {
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        endpoint.Respond = context => Task.Delay(Timeout.Infinite, context.RequestAborted);
+        await using WebApplicationFactory<Program> fastApp = app.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(new FastTimers())));
+        await app.CreateLoggedInClientAsync();
+        var name = Guid.NewGuid().ToString();
+        await app.AddUserAsync(name);
+        HttpClient client = fastApp.CreateClient();
+        (await client.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, _cancellationToken))
+            .EnsureSuccessStatusCode();
+        await CreateAccountAsync(client, "Giro", Iban);
+        await ConfigureAsync(client, endpoint);
+        await CreateCategoryAsync(client, "Freizeit");
+
+        await ImportAsync(client, Out("10.12.26", "Zoo", "-9", "Tiere"), Out("10.12.26", "Kino", "-9", "Film"));
+
+        Assert.Contains("Zeitlimit", await WaitForEndAsync(client));
+        Assert.Single(endpoint.Requests);
     }
 
     [Fact]
@@ -361,9 +433,17 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         return client;
     }
 
-    private async Task ConfigureAsync(HttpClient client, FakeAiEndpoint endpoint, int threshold = 70) =>
+    /// <summary>Saves AI settings, after which imports start a run.</summary>
+    /// <param name="client">The client of the user whose settings to save.</param>
+    /// <param name="endpoint">The fake AI service to use.</param>
+    /// <param name="threshold">The confidence in percent below which a categorization is uncertain.</param>
+    /// <param name="examples">The number of examples per transaction.</param>
+    /// <returns>A task that ends when the settings are saved.</returns>
+    private async Task ConfigureAsync(HttpClient client, FakeAiEndpoint endpoint, int threshold = 70, int examples = 5) =>
         (await client.PutAsJsonAsync(
-            "/api/ai-settings", new { endpoint.Url, Model = "m", ConfidenceThreshold = threshold }, _cancellationToken))
+            "/api/ai-settings",
+            new { endpoint.Url, Model = "m", ConfidenceThreshold = threshold, ExamplesPerTransaction = examples },
+            _cancellationToken))
         .EnsureSuccessStatusCode();
 
     private static Task ImportAsync(HttpClient client, params string[] rows) =>

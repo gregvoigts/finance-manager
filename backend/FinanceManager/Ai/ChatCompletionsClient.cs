@@ -5,13 +5,21 @@ using FinanceManager.Data;
 
 namespace FinanceManager.Ai;
 
-/// <summary>The endpoint gave no usable answer. The message is German and can be shown to the user.</summary>
+/// <summary>The endpoint gave no usable answer.</summary>
+/// <param name="message">The reason, in German, so that it can be shown to the user.</param>
+/// <param name="innerException">The technical cause, if there is one.</param>
 public class AiException(string message, Exception? innerException = null) : Exception(message, innerException);
 
 /// <summary>Talks to any OpenAI-compatible chat completions API, such as LM Studio or Ollama.</summary>
-public class ChatCompletionsClient(HttpClient http)
+/// <param name="http">Must not have a time limit of its own for a whole request, only one for connecting.</param>
+/// <param name="time">Measures the time limit.</param>
+public class ChatCompletionsClient(HttpClient http, TimeProvider time)
 {
-    /// <summary>Returns the model's answer to the prompt.</summary>
+    /// <summary>Asks the model and waits for its answer up to the time limit of the settings.</summary>
+    /// <param name="settings">The endpoint to ask, the model and the time limit.</param>
+    /// <param name="prompt">The only message sent to the model.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The text of the model's answer.</returns>
     /// <exception cref="AiException">The endpoint cannot be reached, is too slow or answers with an error.</exception>
     public async Task<string> CompleteAsync(AiSettings settings, string prompt, CancellationToken cancellationToken)
     {
@@ -24,23 +32,34 @@ public class ChatCompletionsClient(HttpClient http)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey);
         }
 
+        using var timeLimit = new CancellationTokenSource(TimeSpan.FromMinutes(settings.TimeLimitMinutes), time);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeLimit.Token, cancellationToken);
         try
         {
-            using var response = await http.SendAsync(request, cancellationToken);
+            using HttpResponseMessage response = await http.SendAsync(request, stop.Token);
             if (!response.IsSuccessStatusCode)
             {
                 // Without the response body, because it could repeat the key.
                 throw new AiException(Explain(response.StatusCode));
             }
 
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
+            JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(stop.Token);
             return body.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()
                 ?? throw new InvalidOperationException("The content is null.");
         }
+        catch (OperationCanceledException e)
+            when (timeLimit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new AiException(
+                "Der KI-Dienst hat nicht rechtzeitig geantwortet. Erhöhe das Zeitlimit in den KI-Einstellungen oder nimm ein schnelleres Modell.",
+                e);
+        }
+        // The other time limit is the one for connecting, for which a longer time limit in the settings would not help.
         catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
         {
             throw new AiException(
-                "Der KI-Dienst hat nicht rechtzeitig geantwortet. Entweder ist die Adresse falsch, eine Firewall blockiert die Verbindung, oder das Modell ist für den Rechner zu langsam.", e);
+                "Der KI-Dienst ist nicht erreichbar. Entweder ist die Adresse falsch, oder eine Firewall blockiert die Verbindung.",
+                e);
         }
         catch (HttpRequestException e)
         {
@@ -53,6 +72,9 @@ public class ChatCompletionsClient(HttpClient http)
         }
     }
 
+    /// <summary>Explains an error status of the endpoint.</summary>
+    /// <param name="status">The status of the response.</param>
+    /// <returns>What the user can do about it, in German.</returns>
     private static string Explain(HttpStatusCode status) => status switch
     {
         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>

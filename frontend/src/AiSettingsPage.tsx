@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Flex, Group, Input, Loader, Slider, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Checkbox, Flex, Group, Input, Loader, NumberInput, Slider, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from './api'
 
@@ -8,6 +8,8 @@ interface AiSettings {
   model: string
   hasApiKey: boolean
   confidenceThreshold: number
+  examplesPerTransaction: number
+  timeLimitMinutes: number
 }
 
 /** Shows the description of a field below its input. */
@@ -43,6 +45,9 @@ export function AiSettingsPage() {
   const [apiKey, setApiKey] = useState('')
   const [removeKey, setRemoveKey] = useState(false)
   const [threshold, setThreshold] = useState(0)
+  // A text while the input is empty or not a number that JavaScript can represent. The backend explains what is wrong.
+  const [examples, setExamples] = useState<number | string>('')
+  const [timeLimit, setTimeLimit] = useState<number | string>('')
   const [showKey, setShowKey] = useState(false)
   const [busy, setBusy] = useState<'save' | 'test'>()
   const [result, setResult] = useState<{ ok: boolean; text: string }>()
@@ -60,6 +65,8 @@ export function AiSettingsPage() {
     setApiKey('')
     setRemoveKey(false)
     setThreshold(settings.confidenceThreshold)
+    setExamples(settings.examplesPerTransaction)
+    setTimeLimit(settings.timeLimitMinutes)
   }
 
   useEffect(() => {
@@ -97,7 +104,14 @@ export function AiSettingsPage() {
     void run(
       'save',
       async () => {
-        await api('/ai-settings', 'PUT', { url, model, apiKey: newKey, confidenceThreshold: threshold })
+        await api('/ai-settings', 'PUT', {
+          url,
+          model,
+          apiKey: newKey,
+          confidenceThreshold: threshold,
+          examplesPerTransaction: examples,
+          timeLimitMinutes: timeLimit,
+        })
         await load()
       },
       'Einstellungen gespeichert',
@@ -113,7 +127,9 @@ export function AiSettingsPage() {
     model !== saved.model ||
     apiKey !== '' ||
     removeKey ||
-    threshold !== saved.confidenceThreshold
+    threshold !== saved.confidenceThreshold ||
+    examples !== saved.examplesPerTransaction ||
+    timeLimit !== saved.timeLimitMinutes
   const local = isLocal(url)
 
   return (
@@ -193,6 +209,27 @@ export function AiSettingsPage() {
               Ist sich die KI zu weniger als {threshold} % sicher, landet der Umsatz bei den unsicheren.
             </Text>
           </div>
+          <NumberInput
+            label="Beispiele pro Umsatz"
+            description="So viele deiner eigenen Zuordnungen zeigt die App der KI höchstens als Vorbild. Mit 0 sendet sie keine."
+            inputWrapperOrder={hintBelow}
+            // Only for the arrows: the backend refuses other values with an explanation instead of changing them here.
+            min={0}
+            clampBehavior="none"
+            value={examples}
+            onChange={setExamples}
+            required
+          />
+          <NumberInput
+            label="Zeitlimit in Minuten"
+            description="So lange wartet die App auf eine Antwort. Ein lokaler Dienst muss das Modell eventuell erst laden."
+            inputWrapperOrder={hintBelow}
+            min={1}
+            clampBehavior="none"
+            value={timeLimit}
+            onChange={setTimeLimit}
+            required
+          />
           {result && !result.ok && <Alert color="red">{result.text}</Alert>}
           <Group>
             <Button type="submit" loading={busy === 'save'} disabled={busy === 'test'}>

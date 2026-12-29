@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
-using FinanceManager.Ai;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -11,6 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace FinanceManager.Tests;
 
+/// <summary>The settings for the AI and the connection test, against a local fake of the AI service.</summary>
+/// <param name="app">The app under test.</param>
 public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
 {
     private const string Url = "http://ai.example:1234/v1";
@@ -18,19 +20,80 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
 
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
+    /// <summary>Checks the defaults, and that saved settings are returned to their user only, without the key.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
     public async Task Settings_are_saved_per_user_and_the_key_is_never_returned()
     {
         await app.CreateLoggedInClientAsync();
-        var client = await NewUserAsync();
-        var other = await NewUserAsync();
-        const string defaults = """{"url":"","model":"","hasApiKey":false,"confidenceThreshold":70}""";
-        Assert.Equal(defaults, await GetAsync(client));
+        HttpClient client = await NewUserAsync();
+        HttpClient other = await NewUserAsync();
+        const string Defaults = """
+            {"url":"","model":"","hasApiKey":false,"confidenceThreshold":70,"examplesPerTransaction":5,"timeLimitMinutes":10}
+            """;
+        Assert.Equal(Defaults, await GetAsync(client));
 
-        await SaveAsync(client, new { Url = $" {Url}/ ", Model = " qwen ", ApiKey = Key, ConfidenceThreshold = 85 });
+        await SaveAsync(client, new
+        {
+            Url = $" {Url}/ ",
+            Model = " qwen ",
+            ApiKey = Key,
+            ConfidenceThreshold = 85,
+            ExamplesPerTransaction = 0,
+            TimeLimitMinutes = 1,
+        });
 
-        Assert.Equal($$"""{"url":"{{Url}}","model":"qwen","hasApiKey":true,"confidenceThreshold":85}""", await GetAsync(client));
-        Assert.Equal(defaults, await GetAsync(other));
+        Assert.Equal(
+            $$"""
+            {"url":"{{Url}}","model":"qwen","hasApiKey":true,"confidenceThreshold":85,"examplesPerTransaction":0,"timeLimitMinutes":1}
+            """,
+            await GetAsync(client));
+        Assert.Equal(Defaults, await GetAsync(other));
+    }
+
+    /// <summary>Checks that numbers no request could use are refused with a message that names the setting.</summary>
+    /// <param name="property">The JSON property to send.</param>
+    /// <param name="value">The value to send, as JSON.</param>
+    /// <param name="explanation">A part of the expected message.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData("examplesPerTransaction", "-1", "Beispiele")]
+    [InlineData("examplesPerTransaction", "2.5", "Beispiele")]
+    [InlineData("examplesPerTransaction", "2147483648", "Beispiele")]
+    [InlineData("examplesPerTransaction", "\"\"", "Beispiele")]
+    [InlineData("timeLimitMinutes", "0", "Zeitlimit")]
+    [InlineData("timeLimitMinutes", "1.5", "Zeitlimit")]
+    [InlineData("timeLimitMinutes", "71583", "Zeitlimit")]
+    [InlineData("timeLimitMinutes", "1e400", "Zeitlimit")]
+    [InlineData("timeLimitMinutes", "null", "Zeitlimit")]
+    public async Task Senseless_numbers_are_refused_with_an_explanation(string property, string value, string explanation)
+    {
+        await app.CreateLoggedInClientAsync();
+        HttpClient client = await NewUserAsync();
+        using var content = new StringContent(
+            $$"""{"url":"{{Url}}","model":"m","{{property}}":{{value}}}""", Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response = await client.PutAsync("/api/ai-settings", content, CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        ProblemDetails? problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(CancellationToken);
+        Assert.Contains(explanation, problem!.Detail);
+        Assert.Contains("\"url\":\"\"", await GetAsync(client));
+    }
+
+    /// <summary>Checks that the largest accepted numbers are not only saved, but also work in a request.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task The_largest_accepted_numbers_work()
+    {
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        await app.CreateLoggedInClientAsync();
+        HttpClient client = await NewUserAsync();
+
+        await SaveAsync(
+            client, new { endpoint.Url, Model = "m", ExamplesPerTransaction = int.MaxValue, TimeLimitMinutes = 71582 });
+
+        await TestAsync(client);
     }
 
     [Theory]
@@ -135,15 +198,26 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Contains("nicht erreichbar", await GetTestErrorAsync(app, url));
     }
 
+    /// <summary>Checks that the saved time limit decides how long the connection test waits for a slow answer.</summary>
+    /// <returns>A task that ends with the test.</returns>
     [Fact]
-    public async Task The_connection_test_explains_a_timeout()
+    public async Task The_connection_test_waits_as_long_as_the_time_limit_allows()
     {
-        await using var endpoint = await FakeAiEndpoint.StartAsync();
-        endpoint.Respond = context => Task.Delay(Timeout.Infinite, context.RequestAborted);
-        await using var impatientApp = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddHttpClient<ChatCompletionsClient>(client => client.Timeout = TimeSpan.FromMilliseconds(300))));
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        endpoint.Respond = async context =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), context.RequestAborted);
+            await FakeAiEndpoint.Answer("OK")(context);
+        };
+        await using WebApplicationFactory<Program> fastApp = app.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(new FastTimers())));
 
-        Assert.Contains("nicht rechtzeitig", await GetTestErrorAsync(impatientApp, endpoint.Url));
+        Assert.Contains("Zeitlimit", await GetTestErrorAsync(fastApp, endpoint.Url, timeLimitMinutes: 1));
+
+        await app.CreateLoggedInClientAsync();
+        HttpClient client = await LogInAsNewUserAsync(fastApp);
+        await SaveAsync(client, new { endpoint.Url, Model = "m", TimeLimitMinutes = 1000 });
+        await TestAsync(client);
     }
 
     [Fact]
@@ -166,22 +240,35 @@ public class AiSettingsTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.DoesNotContain(logs.Entries, entry => entry.Contains(Key));
     }
 
-    /// <summary>Saves the URL with a key for a new user and returns the error of the connection test.</summary>
-    private async Task<string> GetTestErrorAsync(WebApplicationFactory<Program> host, string url)
+    /// <summary>Saves the URL with a key for a new user and lets the connection test fail.</summary>
+    /// <param name="host">The app to send the requests to. It shares the database of the fixture.</param>
+    /// <param name="url">The URL of the AI service.</param>
+    /// <param name="timeLimitMinutes">The time limit to save.</param>
+    /// <returns>The error of the connection test.</returns>
+    private async Task<string> GetTestErrorAsync(WebApplicationFactory<Program> host, string url, int timeLimitMinutes = 10)
     {
         await app.CreateLoggedInClientAsync();
-        var name = Guid.NewGuid().ToString();
-        await app.AddUserAsync(name);
-        var client = host.CreateClient();
-        (await client.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, CancellationToken))
-            .EnsureSuccessStatusCode();
-        await SaveAsync(client, new { Url = url, Model = "m", ApiKey = Key });
+        HttpClient client = await LogInAsNewUserAsync(host);
+        await SaveAsync(client, new { Url = url, Model = "m", ApiKey = Key, TimeLimitMinutes = timeLimitMinutes });
 
-        var response = await client.PostAsync("/api/ai-settings/test", null, CancellationToken);
+        HttpResponseMessage response = await client.PostAsync("/api/ai-settings/test", null, CancellationToken);
 
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
-        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(CancellationToken);
+        ProblemDetails? problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(CancellationToken);
         return problem!.Detail!;
+    }
+
+    /// <summary>Adds a user and logs in to another instance of the app. The first user must already exist.</summary>
+    /// <param name="host">The app to log in to. It shares the database of the fixture.</param>
+    /// <returns>A client of that app with the new user's session.</returns>
+    private async Task<HttpClient> LogInAsNewUserAsync(WebApplicationFactory<Program> host)
+    {
+        var name = Guid.NewGuid().ToString();
+        await app.AddUserAsync(name);
+        HttpClient client = host.CreateClient();
+        (await client.PostAsJsonAsync("/api/login", new { Name = name, AppFixture.Password }, CancellationToken))
+            .EnsureSuccessStatusCode();
+        return client;
     }
 
     private static async Task TestAsync(HttpClient client) => Assert.Equal(
