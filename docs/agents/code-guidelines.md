@@ -2,11 +2,11 @@
 
 These rules bind all code you write or change, tests included. Parts of the codebase predate them: where neighbouring code differs, follow this file, and bring every method, class and component you change into line.
 
-Before finishing, check each changed class, method and component against every section that applies to its language.
+The builds check part of this file: the backend's `var`, line length and comments on public code, and the frontend's Rules of React. Before finishing, check each changed class, method and component against the rest.
 
 ## Documentation comments
 
-Every class, record, interface, enum, method, component, hook and function declaration has a complete documentation comment, whether public or private. Anonymous callbacks are exempt.
+Every class, record, interface, enum, method, component, hook and function declaration has a complete documentation comment, whether public or private, and so does every public property. Anonymous callbacks are exempt. C# allows no XML comment on a local function: use `//` there.
 
 Complete means:
 
@@ -47,7 +47,7 @@ function FigureRow({ name, row, sub, bold }: FigureRowProps) {
 
 Follow Microsoft's [coding conventions](https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/coding-style/coding-conventions) and [identifier names](https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/coding-style/identifier-names). The rules most easily missed:
 
-- `var` only where the right-hand side shows the type (`new`, a cast, a literal) or the type is anonymous. Otherwise write the type, also for `foreach` variables.
+- `var` only where the right-hand side shows the type (`new`, a cast) or the type is anonymous. Otherwise write the type, also for `foreach` variables and for built-in types such as `int` and `string`.
 - Private fields are `_camelCase`, private static fields `s_camelCase`, constants `PascalCase`.
 - Names are whole words. Single letters are for loop counters only.
 - Catch specific exceptions that you can handle.
@@ -57,12 +57,12 @@ Two deviations: lines may be up to 120 characters, since Microsoft's limit of 65
 
 ## React
 
-Follow the [Rules of React](https://react.dev/reference/rules). The project has no linter, so check these yourself:
+Follow the [Rules of React](https://react.dev/reference/rules). `npm run lint` finds many violations, but not all:
 
 - Rendering is pure: the same props, state and context give the same output. Side effects belong in event handlers, or in effects if no event causes them.
 - Props, state and anything already passed to JSX are immutable: create new objects and arrays.
 - Hooks are called at the top level of a component or custom hook, before any early return.
-- List keys are stable ids from the data.
+- List keys are stable ids from the data. Where there are none and the list never changes, silence the linter for that line and say why.
 
 ### useEffect
 

@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
 WORKDIR /src
-COPY backend/Directory.Build.props ./
+COPY backend/Directory.Build.props backend/.editorconfig ./
 COPY backend/FinanceManager/FinanceManager.csproj FinanceManager/
 RUN dotnet restore FinanceManager
 COPY backend/FinanceManager/ FinanceManager/

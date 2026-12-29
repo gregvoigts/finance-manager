@@ -161,7 +161,7 @@ npm install
 npm run dev
 ```
 
-Check types and build the frontend with `npm run build`.
+Lint, check types and build the frontend with `npm run build`.
 
 After changing the data model, add a migration. The app applies it on the next start:
 

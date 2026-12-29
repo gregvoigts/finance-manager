@@ -4,6 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Check the code guidelines in every build: the style in .editorconfig, and the documentation comments -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- Allows a newer runtime when .NET 10 is not installed -->
     <RollForward>Major</RollForward>
   </PropertyGroup>
@@ -13,4 +16,15 @@
     <SelfContained>true</SelfContained>
     <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
   </PropertyGroup>
+
+  <!-- No built-in rule limits the length of lines -->
+  <Target Name="CheckLineLength" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <CheckedFile Include="**/*.cs" Exclude="bin/**;obj/**;Data/Migrations/**" />
+      <CheckedFile Update="@(CheckedFile)">
+        <LongLine>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^[^\r\n]{121,}').Value.Trim())</LongLine>
+      </CheckedFile>
+    </ItemGroup>
+    <Error Condition="'%(CheckedFile.LongLine)' != ''" File="%(CheckedFile.FullPath)" Text="Line over 120 characters: %(CheckedFile.LongLine)" ContinueOnError="ErrorAndContinue" />
+  </Target>
 </Project>
