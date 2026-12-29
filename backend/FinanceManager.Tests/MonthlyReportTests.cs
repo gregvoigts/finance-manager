@@ -26,17 +26,20 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
     /// <summary>A top-level category in the report, including its subcategories.</summary>
     /// <param name="Id">The category's id.</param>
     /// <param name="Name">The category's name.</param>
+    /// <param name="Icon">The name of the category's icon.</param>
     /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
     /// <param name="Total">The sum of the months.</param>
     /// <param name="Subcategories">The subcategories with transactions.</param>
-    private record CategoryRow(int Id, string Name, decimal[] Months, decimal Total, SubcategoryRow[] Subcategories);
+    private record CategoryRow(
+        int Id, string Name, string Icon, decimal[] Months, decimal Total, SubcategoryRow[] Subcategories);
 
     /// <summary>A subcategory in the report.</summary>
     /// <param name="Id">The subcategory's id, or null for what is assigned to the parent itself.</param>
     /// <param name="Name">The subcategory's name, or null for what is assigned to the parent itself.</param>
+    /// <param name="Icon">The name of the subcategory's icon, or null for what is assigned to the parent itself.</param>
     /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
     /// <param name="Total">The sum of the months.</param>
-    private record SubcategoryRow(int? Id, string? Name, decimal[] Months, decimal Total);
+    private record SubcategoryRow(int? Id, string? Name, string? Icon, decimal[] Months, decimal Total);
 
     private record Report(
         int[] Years, int? Year, Amounts Income, Amounts Expenses, Amounts Net, CategoryRow[] Categories,
@@ -92,6 +95,25 @@ public class MonthlyReportTests(AppFixture app) : IClassFixture<AppFixture>
                 .Select(row => (row.Name, row.Months[November], row.Months[December])));
         AssertMonth(report, November, income: 0, expenses: 525.5m);
         AssertMonth(report, December, income: 200, expenses: 0);
+    }
+
+    /// <summary>Checks that the icon of every category and subcategory is returned.</summary>
+    /// <returns>A task that ends with the test.</returns>
+    [Fact]
+    public async Task Categories_and_subcategories_have_their_icons()
+    {
+        HttpClient client = await CreateAccountsAsync();
+        int housing = await CreateCategoryAsync(client, "Haus", icon: "home");
+        int rent = await CreateCategoryAsync(client, "Miete", housing, "key");
+        await ImportAsync(client, Giro(Out("10.12.26", "A", "-800", "Dezember"), Out("12.12.26", "C", "-25", "Lampe")));
+        await CategorizeAsync(client, "Dezember", rent);
+        await CategorizeAsync(client, "Lampe", housing);
+
+        Report report = await GetReportAsync(client);
+
+        CategoryRow parent = report.Categories.Single();
+        Assert.Equal("home", parent.Icon);
+        Assert.Equal([("Miete", "key"), (null, null)], parent.Subcategories.Select(row => (row.Name, row.Icon)));
     }
 
     [Fact]

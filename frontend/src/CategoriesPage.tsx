@@ -5,7 +5,6 @@ import {
   Group,
   Loader,
   Modal,
-  Select,
   Stack,
   Table,
   Text,
@@ -15,6 +14,7 @@ import {
 import { useState, type FormEvent } from 'react'
 import { api } from './api'
 import { categoryOptions, useCategories, type Category } from './categories'
+import { CategorySelect } from './CategorySelect'
 import { CategoryIcon, categoryIconChoices } from './categoryIcons'
 
 /**
@@ -185,7 +185,7 @@ function CategoryForm({ category, categories, onClose, onSaved }: CategoryFormPr
         autoFocus={category !== undefined}
       />
       <IconGrid value={icon} onChange={setIcon} />
-      <Select
+      <CategorySelect
         label="Übergeordnete Kategorie"
         description={hasChildren && 'Nicht möglich, solange die Kategorie selbst Unterkategorien hat.'}
         placeholder="Keine"

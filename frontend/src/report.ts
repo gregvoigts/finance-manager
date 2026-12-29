@@ -9,8 +9,10 @@ export interface Row {
 export interface CategoryRow extends Row {
   id: number
   name: string
-  /** A subcategory without an id and a name holds the transactions assigned to the parent itself. */
-  subcategories: (Row & { id: number | null; name: string | null })[]
+  /** The stored name of its icon, to be shown with `CategoryIcon`. */
+  icon: string
+  /** A subcategory without an id, a name and an icon holds the transactions assigned to the parent itself. */
+  subcategories: (Row & { id: number | null; name: string | null; icon: string | null })[]
 }
 
 /** The monthly report of one year. */

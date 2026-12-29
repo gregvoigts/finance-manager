@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { formatMoney, useOverview } from './accounts'
 import { useApi } from './api'
+import { CategoryIcon } from './categoryIcons'
 import { hasFigures, monthNames, type Report, type Row } from './report'
 
 const months = monthNames('short')
@@ -222,6 +223,7 @@ function ReportTable({ report, accountIds }: { report: Report; accountIds: strin
         key={category.id}
         {...common}
         name={category.name}
+        icon={category.icon}
         row={category}
         filters={{ categoryId: String(category.id) }}
       />,
@@ -232,6 +234,7 @@ function ReportTable({ report, accountIds }: { report: Report; accountIds: strin
             key={row.id ?? `${category.id}-own`}
             {...common}
             name={row.name ?? 'Ohne Unterkategorie'}
+            icon={row.icon}
             parentName={category.name}
             row={row}
             filters={
@@ -306,6 +309,8 @@ function ReportTable({ report, accountIds }: { report: Report; accountIds: strin
 /** The content of a {@link FigureRow}. */
 interface FigureRowProps {
   name: string
+  /** The stored name of the category's icon. Null or undefined if the row is not a category. */
+  icon?: string | null
   /** The category that a subcategory belongs to. */
   parentName?: string
   row: Row
@@ -326,7 +331,7 @@ interface FigureRowProps {
  * @param props - The row's label and figures, what they cover, and what kind of row it is.
  * @returns The table row, with a dash for each amount of zero.
  */
-function FigureRow({ name, parentName, row, filters, year, accountIds, shown, kind }: FigureRowProps) {
+function FigureRow({ name, icon, parentName, row, filters, year, accountIds, shown, kind }: FigureRowProps) {
   /**
    * Renders one amount of the row.
    *
@@ -364,7 +369,10 @@ function FigureRow({ name, parentName, row, filters, year, accountIds, shown, ki
   return (
     <Table.Tr className={kind === 'subtotal' ? kind : undefined}>
       <Table.Th scope="row" className="nameColumn" pl={kind === 'sub' ? 24 : undefined} c={kind === 'sub' ? 'dimmed' : undefined}>
-        {name}
+        <Group gap={10} wrap="nowrap">
+          {icon && <CategoryIcon name={icon} />}
+          {name}
+        </Group>
       </Table.Th>
       {shown.map((index) => (
         <Table.Td key={index} className="amount">

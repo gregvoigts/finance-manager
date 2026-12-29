@@ -5,6 +5,7 @@ import { formatDate, formatMoney, formatSignedMoney, useOverview } from './accou
 import { useApi } from './api'
 import { BalanceGapWarning } from './BalanceGapWarning'
 import { useCategories } from './categories'
+import { CategoryIcon } from './categoryIcons'
 import { hasFigures, monthNames, type Report } from './report'
 import type { Transaction, TransactionList } from './transactions'
 
@@ -37,15 +38,27 @@ export function OverviewPage() {
   const month = report ? monthNames('long').findLastIndex((_, index) => hasFigures(report, index)) : -1
 
   /**
-   * Names the category of an entry.
+   * Shows the category of an entry.
    *
    * @param entry - The transaction or transfer.
-   * @returns The category's name, or what the entry is instead.
+   * @param suffix - Follows the category's name.
+   * @returns The category's icon and name, or what the entry is instead.
    */
-  const categoryName = (entry: Transaction) =>
-    entry.transferAccountName !== null
-      ? 'Umbuchung'
-      : (categories?.find((category) => category.id === entry.categoryId)?.name ?? 'Ohne Kategorie')
+  const renderCategory = (entry: Transaction, suffix = '') => {
+    if (entry.transferAccountName !== null) {
+      return 'Umbuchung'
+    }
+    const category = categories?.find((other) => other.id === entry.categoryId)
+    if (!category) {
+      return 'Ohne Kategorie'
+    }
+    return (
+      <Group component="span" gap={6} wrap="nowrap">
+        <CategoryIcon name={category.icon} size={16} />
+        {category.name + suffix}
+      </Group>
+    )
+  }
 
   return (
     <Stack gap={48}>
@@ -127,7 +140,7 @@ export function OverviewPage() {
               </Anchor>
             }
             entries={[...uncertain.transactions, ...uncategorized.transactions].slice(0, previewSize)}
-            describe={(entry) => (entry.uncertain ? `${categoryName(entry)}?` : entry.purpose)}
+            describe={(entry) => (entry.uncertain ? renderCategory(entry, '?') : entry.purpose)}
             status={(entry) =>
               entry.uncertain ? (
                 <Badge color="orange">{entry.confidence} % sicher</Badge>
@@ -146,7 +159,7 @@ export function OverviewPage() {
               </Anchor>
             }
             entries={newest.transactions}
-            describe={categoryName}
+            describe={(entry) => renderCategory(entry)}
             status={(entry) =>
               entry.pending ? <Badge>Vorgemerkt</Badge> : <Text c="dimmed">{formatDate(entry.bookingDate).slice(0, 6)}</Text>
             }
@@ -164,7 +177,7 @@ interface EntryListProps {
   link: ReactNode
   entries: Transaction[]
   /** Returns the line below the counterparty. */
-  describe: (entry: Transaction) => string
+  describe: (entry: Transaction) => ReactNode
   /** Returns what stands between the counterparty and the amount. */
   status: (entry: Transaction) => ReactNode
 }

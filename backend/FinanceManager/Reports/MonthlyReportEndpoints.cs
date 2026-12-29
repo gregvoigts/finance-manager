@@ -17,18 +17,21 @@ public static class MonthlyReportEndpoints
     /// <summary>The amounts of a subcategory, or of the transactions assigned to the parent itself.</summary>
     /// <param name="Id">The subcategory's id, or null for the parent itself.</param>
     /// <param name="Name">The subcategory's name, or null for the parent itself.</param>
+    /// <param name="Icon">The name of the subcategory's icon, or null for the parent itself.</param>
     /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
-    private record SubcategoryRow(int? Id, string? Name, decimal[] Months) : Row(Months);
+    private record SubcategoryRow(int? Id, string? Name, string? Icon, decimal[] Months) : Row(Months);
 
     /// <summary>The amounts of a top-level category, including its subcategories.</summary>
     /// <param name="Id">The category's id.</param>
     /// <param name="Name">The category's name.</param>
+    /// <param name="Icon">The name of the category's icon.</param>
     /// <param name="Months">Twelve amounts in euros from January to December, negative for expenses.</param>
     /// <param name="Subcategories">
     /// The subcategories with transactions, whose rows add up to this one. Empty if all are assigned to the
     /// category itself.
     /// </param>
-    private record CategoryRow(int Id, string Name, decimal[] Months, SubcategoryRow[] Subcategories) : Row(Months);
+    private record CategoryRow(
+        int Id, string Name, string Icon, decimal[] Months, SubcategoryRow[] Subcategories) : Row(Months);
 
     public static void MapMonthlyReport(this IEndpointRouteBuilder api) => api.MapGet("/monthly-report", GetAsync);
 
@@ -69,7 +72,7 @@ public static class MonthlyReportEndpoints
             .ToListAsync(cancellationToken);
         var categories = await db.Categories
             .Where(category => category.UserId == userId)
-            .Select(category => new { category.Id, category.Name, category.ParentId })
+            .Select(category => new { category.Id, category.Name, category.Icon, category.ParentId })
             .ToListAsync(cancellationToken);
 
         ILookup<int?, (int Month, decimal Amount)> amounts = sums
@@ -84,7 +87,7 @@ public static class MonthlyReportEndpoints
         {
             List<SubcategoryRow> subcategories = categories
                 .Where(child => child.ParentId == category.Id && amounts.Contains(child.Id))
-                .Select(child => new SubcategoryRow(child.Id, child.Name, ByMonth(amounts[child.Id])))
+                .Select(child => new SubcategoryRow(child.Id, child.Name, child.Icon, ByMonth(amounts[child.Id])))
                 .ToList();
             decimal[] own = ByMonth(amounts[category.Id]);
             bool hasOwn = amounts.Contains(category.Id);
@@ -96,10 +99,10 @@ public static class MonthlyReportEndpoints
             decimal[] months = Add([own, .. subcategories.Select(row => row.Months)]);
             if (hasOwn && subcategories.Count > 0)
             {
-                subcategories.Add(new SubcategoryRow(null, null, own));
+                subcategories.Add(new SubcategoryRow(null, null, null, own));
             }
 
-            rows.Add(new CategoryRow(category.Id, category.Name, months, [.. subcategories]));
+            rows.Add(new CategoryRow(category.Id, category.Name, category.Icon, months, [.. subcategories]));
         }
 
         decimal[] uncategorizedIncome = ByMonth(uncategorized[true]);

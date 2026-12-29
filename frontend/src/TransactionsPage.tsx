@@ -13,6 +13,8 @@ import {
   withoutSubcategories,
   type CategoryOption,
 } from './categories'
+import { CategoryIcon } from './categoryIcons'
+import { CategorySelect } from './CategorySelect'
 import { DetailPanel } from './DetailPanel'
 import type { AssignCategory, Transaction, TransactionList } from './transactions'
 
@@ -397,7 +399,7 @@ export function TransactionsPage() {
             onChange={(accountId) => changeFilter({ accountId })}
             clearable
           />
-          <Select
+          <CategorySelect
             flex="1 1 170px"
             label="Kategorie"
             placeholder="Alle Kategorien"
@@ -485,7 +487,7 @@ export function TransactionsPage() {
                   {selected.length} ausgewählt
                 </Text>
                 {assignable.length > 0 && (
-                  <Select
+                  <CategorySelect
                     aria-label="Kategorie für ausgewählte Umsätze"
                     w={220}
                     placeholder="Kategorie zuweisen"
@@ -581,7 +583,7 @@ export function TransactionsPage() {
                           )}
                         </Group>
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-                          {openId === null ? transaction.purpose : describeCompactly(transaction, options)}
+                          {openId === null ? transaction.purpose : renderCompactly(transaction, options)}
                         </Text>
                       </Table.Th>
                       <Table.Td c="dimmed" className="wide">
@@ -764,18 +766,28 @@ const describe = (entry: Transaction) =>
  * Describes an entry below its name in the compact list, which has no columns for the account and category.
  *
  * @param entry - The transaction or transfer.
- * @param options - The names of all categories.
- * @returns The category's name, with the confidence if the AI is uncertain, or the accounts of a transfer.
+ * @param options - The names and icons of all categories.
+ * @returns The category's icon, with its name as tooltip and the confidence if the AI is uncertain, the accounts of a
+ * transfer, or undefined while the categories are not loaded.
  */
-function describeCompactly(entry: Transaction, options: CategoryOption[]) {
+function renderCompactly(entry: Transaction, options: CategoryOption[]) {
   if (entry.transferAccountName !== null) {
     return accountsOf(entry)
   }
   if (entry.categoryId === null) {
     return 'Ohne Kategorie'
   }
-  const name = options.find((option) => option.value === String(entry.categoryId))?.label ?? ''
-  return entry.uncertain ? `${name}, ${entry.confidence} % sicher` : name
+  const category = options.find((option) => option.value === String(entry.categoryId))
+  return (
+    category && (
+      <Group component="span" gap={6}>
+        <span role="img" aria-label={category.label} title={category.label} style={{ display: 'flex' }}>
+          <CategoryIcon name={category.icon} />
+        </span>
+        {entry.uncertain && `${entry.confidence} % sicher`}
+      </Group>
+    )
+  )
 }
 
 /** The content of a {@link Categorization}. */
@@ -810,9 +822,9 @@ const Categorization = memo(function Categorization({ transaction, options, onAs
 
   return (
     <Group gap={8} wrap="nowrap">
-      <Select
+      <CategorySelect
         aria-label={`Kategorie für ${counterparty}`}
-        w={172}
+        w={200}
         flex="none"
         placeholder="Ohne Kategorie"
         nothingFoundMessage="Keine Kategorie gefunden"

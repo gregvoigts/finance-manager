@@ -1,8 +1,9 @@
-import { ActionIcon, Alert, Button, CloseButton, Group, Loader, Select, Stack, Tabs, Text, Title } from '@mantine/core'
+import { ActionIcon, Alert, Button, CloseButton, Group, Loader, Stack, Tabs, Text, Title } from '@mantine/core'
 import { useId, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
 import { formatDate, formatIban, formatMoney, formatSignedMoney } from './accounts'
 import { useApi } from './api'
 import type { CategoryOption } from './categories'
+import { CategorySelect } from './CategorySelect'
 import type { AssignCategory, EntryDetails, EntrySide } from './transactions'
 
 /** What a {@link DetailPanel} shows and how it reports back. */
@@ -351,7 +352,7 @@ function CategorySection({ details, options, onAssign }: CategorySectionProps) {
         Kategorie
       </Title>
       <Group gap={8}>
-        <Select
+        <CategorySelect
           aria-labelledby={headingId}
           flex="1 1 200px"
           placeholder="Ohne Kategorie"
