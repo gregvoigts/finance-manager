@@ -86,9 +86,15 @@ namespace FinanceManager.Data.Migrations
                     b.Property<int>("ConfidenceThreshold")
                         .HasColumnType("integer");
 
+                    b.Property<int>("ExamplesPerTransaction")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Model")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int>("TimeLimitMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Url")
                         .IsRequired()

@@ -7,6 +7,8 @@ namespace FinanceManager.Ai;
 /// Lets the AI categorize uncategorized transactions in the background, with at most one run per user. The state is
 /// only in memory: a restart ends a run, and the next one continues with what is still uncategorized.
 /// </summary>
+/// <param name="scopes">Creates the services for each transaction.</param>
+/// <param name="logger">Receives unexpected errors.</param>
 public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<CategorizationRunner> logger) : IHostedService
 {
     private sealed class Run
@@ -130,16 +132,21 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
     }
 
     /// <summary>
-    /// Asks the AI about the first uncategorized transaction after the given one. Returns its id, or null if there is
-    /// none or nothing to choose from.
+    /// Asks the AI about the first uncategorized transaction after the given one, and saves a usable answer.
     /// </summary>
+    /// <param name="userId">The user whose transactions to categorize.</param>
+    /// <param name="lastId">The id of the previous transaction, 0 to start with the first.</param>
+    /// <param name="cancellationToken">Cancels the request to the AI.</param>
+    /// <returns>The id of the transaction, or null if there is none or nothing to choose from.</returns>
+    /// <exception cref="AiException">The AI service gave no usable response.</exception>
     private async Task<int?> CategorizeNextAsync(int userId, int lastId, CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         // Read again for each transaction, because the user may change them during a run.
-        var settings = await db.AiSettings.AsNoTracking().SingleOrDefaultAsync(s => s.UserId == userId, cancellationToken);
-        var categories = await db.Categories.AsNoTracking()
+        AiSettings? settings = await db.AiSettings.AsNoTracking()
+            .SingleOrDefaultAsync(settings => settings.UserId == userId, cancellationToken);
+        List<Category> categories = await db.Categories.AsNoTracking()
             .Where(category => category.UserId == userId)
             .OrderBy(category => category.Id)
             .ToListAsync(cancellationToken);
@@ -148,7 +155,7 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             return null;
         }
 
-        var transaction = await db.MovementSides.AsNoTracking()
+        MovementSide? transaction = await db.MovementSides.AsNoTracking()
             .Where(side => side.Account.UserId == userId
                 && side.MovementId > lastId
                 && side.Movement.CategoryId == null
@@ -160,11 +167,12 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
             return null;
         }
 
-        var examples = await CategorizationPrompt.FindExamplesAsync(db, userId, transaction.Counterparty, cancellationToken);
-        var client = scope.ServiceProvider.GetRequiredService<ChatCompletionsClient>();
-        var answer = await client.CompleteAsync(
+        List<CategorizationPrompt.Example> examples = await CategorizationPrompt.FindExamplesAsync(
+            db, userId, transaction.Counterparty, settings.ExamplesPerTransaction, cancellationToken);
+        ChatCompletionsClient client = scope.ServiceProvider.GetRequiredService<ChatCompletionsClient>();
+        string answer = await client.CompleteAsync(
             settings, CategorizationPrompt.Create(transaction, categories, examples), cancellationToken);
-        if (CategorizationPrompt.ParseAnswer(answer, categories) is var (categoryId, confidence))
+        if (CategorizationPrompt.ParseAnswer(answer, categories) is (int categoryId, int confidence))
         {
             await SaveAsync(db, userId, transaction.MovementId, categoryId, confidence, cancellationToken);
         }

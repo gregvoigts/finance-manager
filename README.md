@@ -44,6 +44,8 @@ It also shows your user name and logs out all browsers.
 
 The app can use any server with an OpenAI-compatible chat completions API. Enter it on the page "KI-Einstellungen", save, and select "Verbindung testen".
 
+The same page sets how many of your own categorizations accompany each transaction as examples (0 sends none), and how many minutes the app waits for an answer.
+
 After each import, the app asks the AI in the background for a category for every transaction without one. A button on the page "Umsätze" does the same on demand, for example after an error or a restart. That page also shows the last error.
 
 If you enter a cloud service, your transaction data leaves your home network. With a local model in LM Studio or Ollama, it does not. The cloud models that Ollama also offers do send it out.
@@ -73,13 +75,13 @@ By default, both servers accept connections only from their own machine, which e
 
 **Warning:** With `0.0.0.0`, every device in your network can use the AI server. By default, neither server asks for a password. Limit the port with a firewall if you do not want that. On Linux, you can instead listen only on Docker's own address, which other devices normally cannot reach: `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'` prints it, usually `172.17.0.1`. The `ollama` command then needs the same `OLLAMA_HOST` value in your terminal.
 
-If the test reports a timeout after about 10 seconds, a firewall on the server's machine probably blocks the connection. With ufw on Linux, allow the port for Docker's networks, which usually lie in this range (LM Studio uses port 1234):
+If the test reports after about 10 seconds that the service is not reachable, a firewall on the server's machine probably blocks the connection. With ufw on Linux, allow the port for Docker's networks, which usually lie in this range (LM Studio uses port 1234):
 
 ```sh
 sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
 ```
 
-A timeout after 2 minutes means that the server was reached but the model did not answer in time. Try a smaller one.
+The message that the service did not answer in time means that the server was reached but the model needed longer than the time limit, 10 minutes by default. Raise "Zeitlimit in Minuten" on the page "KI-Einstellungen", or try a smaller model.
 
 ## Backup and restore
 
