@@ -206,10 +206,10 @@ public sealed class CategorizationRunner(IServiceScopeFactory scopes, ILogger<Ca
         }
 
         ChatCompletionsClient client = scope.ServiceProvider.GetRequiredService<ChatCompletionsClient>();
-        string answer = await client.CompleteAsync(
+        string? answer = await client.CompleteAsync(
             settings, CategorizationPrompt.Create(transactions, categories, examples.Distinct()), cancellationToken);
         int newLastId = transactions[^1].MovementId;
-        if (CategorizationPrompt.ParseAnswer(answer, categories) is not { } entries)
+        if (answer is null || CategorizationPrompt.ParseAnswer(answer, categories) is not { } entries)
         {
             return (newLastId, settings.TransactionsPerRequest > 1
                 ? "Stelle in den KI-Einstellungen weniger Umsätze pro Anfrage ein und starte die Zuordnung erneut."

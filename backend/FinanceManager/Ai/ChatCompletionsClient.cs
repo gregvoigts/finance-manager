@@ -15,13 +15,17 @@ public class AiException(string message, Exception? innerException = null) : Exc
 /// <param name="time">Measures the time limit.</param>
 public class ChatCompletionsClient(HttpClient http, TimeProvider time)
 {
+    /// <summary>Explains, in German, a response that does not come from a working AI service.</summary>
+    public const string InvalidResponse =
+        "Unter dieser Adresse kam keine gültige Antwort eines KI-Dienstes. Die Adresse endet meist auf /v1.";
+
     /// <summary>Asks the model and waits for its answer up to the time limit of the settings.</summary>
     /// <param name="settings">The endpoint to ask, the model and the time limit.</param>
     /// <param name="prompt">The only message sent to the model.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The text of the model's answer.</returns>
+    /// <returns>The text of the model's answer, or null if the response is valid but contains no text.</returns>
     /// <exception cref="AiException">The endpoint cannot be reached, is too slow or answers with an error.</exception>
-    public async Task<string> CompleteAsync(AiSettings settings, string prompt, CancellationToken cancellationToken)
+    public async Task<string?> CompleteAsync(AiSettings settings, string prompt, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{settings.Url}/chat/completions")
         {
@@ -44,8 +48,7 @@ public class ChatCompletionsClient(HttpClient http, TimeProvider time)
             }
 
             JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(stop.Token);
-            return body.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()
-                ?? throw new InvalidOperationException("The content is null.");
+            return body.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
         }
         catch (OperationCanceledException e)
             when (timeLimit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -68,7 +71,7 @@ public class ChatCompletionsClient(HttpClient http, TimeProvider time)
         // Thrown by the JSON calls above when the body is not JSON or has another structure.
         catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
         {
-            throw new AiException("Unter dieser Adresse kam keine gültige Antwort eines KI-Dienstes. Die Adresse endet meist auf /v1.", e);
+            throw new AiException(InvalidResponse, e);
         }
     }
 

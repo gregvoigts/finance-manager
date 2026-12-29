@@ -344,7 +344,7 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     /// Checks that a run continues after an answer without a list and then shows what to change, until a run
     /// has only readable answers.
     /// </summary>
-    /// <param name="answer">The unreadable answer.</param>
+    /// <param name="answer">The unreadable answer, or null if the model gives none.</param>
     /// <param name="size">The configured number of transactions per request.</param>
     /// <param name="expected">A part of the expected hint, or null if the answer is an empty but readable list.</param>
     /// <returns>A task that ends with the test.</returns>
@@ -352,18 +352,21 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("Freizeit", 2, "weniger Umsätze pro Anfrage")]
     [InlineData("Freizeit", 1, "anderes Modell")]
     [InlineData("", 1, "anderes Modell")]
+    [InlineData(null, 1, "anderes Modell")]
     [InlineData("] [", 1, "anderes Modell")]
     [InlineData("[1]", 1, "anderes Modell")]
     [InlineData("""[{"transaction": 1, "category": ID""", 1, "anderes Modell")]
+    [InlineData("""[{"transaction": 1, "tags": [], "category": ID""", 1, "anderes Modell")]
+    [InlineData("""{"transaction": 1, "category": ID, "confidence": 90}""", 1, "anderes Modell")]
     [InlineData("[]", 1, null)]
     public async Task Unreadable_answer_does_not_stop_the_run_and_leaves_a_hint(
-        string answer, int size, string? expected)
+        string? answer, int size, string? expected)
     {
         await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
         HttpClient client = await CreateGiroAsync(null);
         int fun = await CreateCategoryAsync(client, "Freizeit");
         await ConfigureAsync(client, endpoint, transactionsPerRequest: size);
-        answer = answer.Replace("ID", $"{fun}");
+        answer = answer?.Replace("ID", $"{fun}");
         endpoint.Respond = context =>
             (endpoint.Requests.Count == 1 ? FakeAiEndpoint.Answer(answer) : Answer(fun, 100))(context);
 
@@ -382,6 +385,55 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Null((await GetStatusAsync(client)).Hint);
     }
 
+    /// <summary>Checks that something malformed in the list does not cost the entries after it.</summary>
+    /// <param name="malformed">What stands between the entries for the first and the third transaction.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData(""", {"transaction": 2 "category": ID, "confidence": 90},""")]
+    [InlineData(""", {"transaction": 2, "category: ID, "confidence": 90},""")]
+    [InlineData(""", {"transaction": 2, "category": ID, "confidence": "90},""")]
+    [InlineData(""", {"transaction": 2, "category": ID, """)]
+    [InlineData(""", {"transaction": 2, "alternatives": [{"id": 1}] "category": ID},""")]
+    [InlineData(", // Transaction 2 fits [1] or nothing.\n")]
+    [InlineData(" ")]
+    public async Task Entries_after_a_malformed_one_are_saved(string malformed)
+    {
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await CreateGiroAsync(null);
+        int fun = await CreateCategoryAsync(client, "Freizeit");
+        await ConfigureAsync(client, endpoint, transactionsPerRequest: 3);
+        malformed = malformed.Replace("ID", $"{fun}");
+        endpoint.Respond = FakeAiEndpoint.Answer($"[{Item(1, fun, 90)}{malformed}{Item(3, fun, 90)}]");
+
+        await ImportAsync(client, [.. "ABC".Select(purpose => Out("10.12.26", "Zoo", "-9", $"{purpose}"))]);
+
+        Assert.Null(await WaitForEndAsync(client));
+        Assert.Equal(["A", "C"], await PurposesAsync(client, "?ai=true"));
+    }
+
+    /// <summary>Checks that an answer made to be expensive to read does not hold up the run.</summary>
+    /// <param name="repeated">What the answer repeats before the entries.</param>
+    /// <returns>A task that ends with the test.</returns>
+    [Theory]
+    [InlineData("[")]
+    [InlineData("{")]
+    [InlineData("[{\"")]
+    [InlineData("[{\"a\":")]
+    [InlineData("[{},")]
+    public async Task Long_malformed_answer_is_read_in_reasonable_time(string repeated)
+    {
+        await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();
+        HttpClient client = await CreateGiroAsync(endpoint);
+        int fun = await CreateCategoryAsync(client, "Freizeit");
+        endpoint.Respond = FakeAiEndpoint.Answer(
+            $"[{string.Concat(Enumerable.Repeat(repeated, 200_000))} [{Item(1, fun, 90)}]");
+
+        await ImportAsync(client, Out("10.12.26", "Zoo", "-9", "Tiere"));
+
+        Assert.Null(await WaitForEndAsync(client));
+        Assert.Equal(["Tiere"], await PurposesAsync(client, "?ai=true"));
+    }
+
     /// <summary>Checks that the entries are found among code fences, reasoning and an enclosing object.</summary>
     /// <param name="answer">The answer, with ID in place of the category.</param>
     /// <returns>A task that ends with the test.</returns>
@@ -390,6 +442,9 @@ public class AiCategorizationTests(AppFixture app) : IClassFixture<AppFixture>
     [InlineData("<think>Perhaps [{\"transaction\": 1, \"category\": 1}] or [1, [?</think> [ENTRY]")]
     [InlineData("[ENTRY]\n\nI chose the category by the name [1]. Alternatives: []")]
     [InlineData("{\"transactions\": [ENTRY]}")]
+    [InlineData("[ENTRY]\n\nCategories used: [{\"id\": 3, \"name\": \"x\"}]")]
+    [InlineData("[ENTRY, {\"transaction\": 2, \"alternatives\": [{\"id\": 3}], \"conf")]
+    [InlineData("[ENTRY, {\"transaction\": 2, \"alternative\": {\"transaction\": 1}, \"conf")]
     public async Task Answer_may_be_wrapped(string answer)
     {
         await using FakeAiEndpoint endpoint = await FakeAiEndpoint.StartAsync();

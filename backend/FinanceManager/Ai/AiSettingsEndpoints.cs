@@ -205,8 +205,9 @@ public static class AiSettingsEndpoints
 
         try
         {
-            await client.CompleteAsync(settings, "Antworte nur mit OK.", cancellationToken);
-            return Results.NoContent();
+            return await client.CompleteAsync(settings, "Antworte nur mit OK.", cancellationToken) is null
+                ? Results.Problem(ChatCompletionsClient.InvalidResponse, statusCode: 502)
+                : Results.NoContent();
         }
         catch (AiException e)
         {

@@ -24,7 +24,7 @@ public sealed class FakeAiEndpoint : IAsyncDisposable
     public Func<HttpContext, Task> Respond { get; set; } = Answer("OK");
 
     /// <summary>A successful response in which the model says <paramref name="content"/>.</summary>
-    public static Func<HttpContext, Task> Answer(string content) => context => context.Response.WriteAsJsonAsync(
+    public static Func<HttpContext, Task> Answer(string? content) => context => context.Response.WriteAsJsonAsync(
         new { choices = new[] { new { message = new { role = "assistant", content } } } });
 
     public static async Task<FakeAiEndpoint> StartAsync()

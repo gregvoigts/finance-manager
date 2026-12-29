@@ -15,6 +15,10 @@ public static partial class CategorizationPrompt
     /// <param name="Category">The id of the category the user chose.</param>
     public record Example(string Counterparty, int Category);
 
+    /// <summary>The part of an object in the model's answer that makes it an entry.</summary>
+    /// <param name="Transaction">Any value, or undefined if the object is no entry.</param>
+    private record Mention(JsonElement Transaction);
+
     /// <summary>The part of an entry in the model's answer that says which transaction it is about.</summary>
     /// <param name="Transaction">The number of the transaction within the request, or null if it is missing.</param>
     private record Reference(int? Transaction);
@@ -114,7 +118,8 @@ public static partial class CategorizationPrompt
     /// <param name="categories">The categories the model could choose from.</param>
     /// <returns>
     /// The usable entries, each with the number of a transaction, which may be unknown, one of the categories and the
-    /// confidence in percent. No number occurs twice. Null if the answer contains no list of entries.
+    /// confidence in percent. No number occurs twice. Null if the answer contains neither an entry in a list nor an
+    /// empty list.
     /// </returns>
     public static List<(int Number, int CategoryId, int Confidence)>? ParseAnswer(
         string text, List<Category> categories)
@@ -142,50 +147,72 @@ public static partial class CategorizationPrompt
     }
 
     /// <summary>
-    /// Finds the last JSON list with objects, because some models add a code fence, or drafts in their reasoning.
+    /// Finds the entries of the last JSON list that has any, because some models add a code fence, drafts in their
+    /// reasoning or other lists.
     /// </summary>
     /// <param name="text">The model's answer.</param>
     /// <returns>
-    /// The elements of the list, up to the first malformed one if the list is damaged or cut off. Without such a list,
-    /// no elements if there is an empty one, otherwise null.
+    /// The intact entries of the list, even if it is damaged or cut off. Without such a list, no entries if there is
+    /// an empty one, otherwise null.
     /// </returns>
     private static List<JsonElement>? FindEntries(string text)
     {
         List<JsonElement>? entries = null;
-        ReadOnlySpan<byte> rest = Encoding.UTF8.GetBytes(text);
-        for (int start = rest.IndexOf((byte)'['); start >= 0; start = rest.IndexOf((byte)'['))
+        var foundEmptyList = false;
+        // The lists that are open at the current position, each with the entries found so far.
+        var lists = new Stack<List<JsonElement>>();
+        ReadOnlySpan<byte> json = Encoding.UTF8.GetBytes(text);
+        // The last character that is not white space.
+        byte previous = 0;
+        for (var position = 0; position < json.Length; position++)
         {
-            var reader = new Utf8JsonReader(rest[start..]);
-            var elements = new List<JsonElement>();
-            var closed = false;
-            try
+            switch (json[position])
             {
-                reader.Read();
-                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                {
-                    elements.Add(JsonElement.ParseValue(ref reader));
-                }
+                case (byte)'[':
+                    lists.Push([]);
+                    break;
+                case (byte)']' when lists.TryPop(out _):
+                    foundEmptyList |= previous == '[' && lists.Count == 0;
+                    break;
+                // After a colon, the object is a value inside a damaged entry.
+                case (byte)'{' when previous != ':' && lists.TryPeek(out List<JsonElement>? list):
+                    if (ReadEntry(json[position..], out int length) is { } entry)
+                    {
+                        list.Add(entry);
+                        entries = list;
+                        position += length - 1;
+                    }
 
-                closed = true;
-            }
-            catch (JsonException)
-            {
-                // The elements before the error stay usable.
-            }
-
-            if (elements.Exists(element => element.ValueKind == JsonValueKind.Object))
-            {
-                entries = elements;
-            }
-            else if (closed && elements.Count == 0)
-            {
-                entries ??= elements;
+                    break;
             }
 
-            rest = rest[(start + Math.Max(1, (int)reader.BytesConsumed))..];
+            if (!char.IsWhiteSpace((char)json[position]))
+            {
+                previous = json[position];
+            }
         }
 
-        return entries;
+        return entries ?? (foundEmptyList ? [] : null);
+    }
+
+    /// <summary>Reads the object at the start of a text if it is an entry.</summary>
+    /// <param name="json">The text, which may go on after the object.</param>
+    /// <param name="length">The length of the entry in bytes, only valid if there is one.</param>
+    /// <returns>The entry, or null if the object is malformed or does not mention a transaction.</returns>
+    private static JsonElement? ReadEntry(ReadOnlySpan<byte> json, out int length)
+    {
+        var reader = new Utf8JsonReader(json);
+        length = 0;
+        try
+        {
+            JsonElement element = JsonElement.ParseValue(ref reader);
+            length = (int)reader.BytesConsumed;
+            return Read<Mention>(element) is { Transaction.ValueKind: not JsonValueKind.Undefined } ? element : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Reads a part of an entry.</summary>
