@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Umsätze</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="Umsaetze" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 28px">
+
+<header style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center">
+<h1>Umsätze</h1>
+<button type="button" class="btn p" onClick="{{assign}}">Umsätze ohne Kategorie per KI zuordnen</button>
+</header>
+
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div style="flex: 2 1 240px"><label class="l" for="q">Suche</label><input id="q" class="inp" type="search" placeholder="Gegenüber, Zweck oder IBAN" value="{{q}}" onChange="{{setQ}}"></div>
+<div style="flex: 1 1 150px"><label class="l" for="fk">Konto</label><select id="fk" class="inp" value="{{acc}}" onChange="{{setAcc}}"><option value="">Alle Konten</option><option value="Girokonto">Girokonto</option><option value="Tagesgeld">Tagesgeld</option></select></div>
+<div style="flex: 1 1 170px"><label class="l" for="fc">Kategorie</label><select id="fc" class="inp" value="{{cat}}" onChange="{{setCat}}"><option value="">Alle Kategorien</option><sc-for list="{{cats}}" as="c" hint-placeholder-count="3"><option value="{{c}}">{{c}}</option></sc-for></select></div>
+<div style="flex: 1 1 145px"><label class="l" for="von">Von</label><input id="von" class="inp" type="date" value="{{von}}" onChange="{{setVon}}"></div>
+<div style="flex: 1 1 145px"><label class="l" for="bis">Bis</label><input id="bis" class="inp" type="date" value="{{bis}}" onChange="{{setBis}}"></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+<button type="button" class="{{c.cls}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.t}}<span class="mut">{{c.n}}</span></button>
+</sc-for>
+<sc-if value="{{filtered}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn q" onClick="{{reset}}">Filter zurücksetzen</button></sc-if>
+</div>
+</div>
+
+<section aria-label="Umsatzliste" style="display: flex; flex-direction: column; gap: 8px">
+<div aria-live="polite" style="min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<sc-if value="{{noSel}}" hint-placeholder-val="{{ true }}"><span class="mut">{{count}}</span></sc-if>
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 10px; background: var(--acc-soft)">
+<strong>{{selText}}</strong>
+<select class="inp" aria-label="Kategorie für ausgewählte Umsätze" style="width: 220px" value="" onChange="{{bulk}}"><option value="">Kategorie zuweisen</option><sc-for list="{{cats}}" as="c" hint-placeholder-count="3"><option value="{{c}}">{{c}}</option></sc-for></select>
+<button type="button" class="btn q" onClick="{{clearSel}}">Auswahl aufheben</button>
+</div>
+</sc-if>
+</div>
+<div class="scroll">
+<table class="{{tcls}}">
+<thead><tr><th scope="col" style="width: 4%"><input type="checkbox" aria-label="Alle auswählen" checked="{{allSel}}" onChange="{{toggleAll}}"></th><th scope="col" style="width: 11%">Datum</th><th scope="col" style="width: 27%">Gegenüber und Zweck</th><th scope="col" class="wide" style="width: 11%">Konto</th><th scope="col" class="wide" style="width: 33%">Kategorie</th><th scope="col" class="n" style="width: 12%">Betrag</th><th scope="col" style="width: 3%"><br></th></tr></thead>
+<tbody>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
+<tr class="{{r.cls}}" onClick="{{r.rowOpen}}">
+<td><sc-if value="{{r.single}}" hint-placeholder-val="{{ true }}"><input type="checkbox" aria-label="{{r.selLabel}}" checked="{{r.sel}}" onChange="{{r.toggle}}"></sc-if></td>
+<td class="mut">{{r.d}}</td>
+<th scope="row"><button type="button" id="{{r.bid}}" class="rowbtn" aria-label="{{r.openLabel}}" aria-expanded="{{r.isOpen}}" onClick="{{r.open}}">{{r.who}}</button><div class="mut" style="font-size: 14px; overflow-wrap: anywhere">{{r.sub}}</div></th>
+<td class="mut wide">{{r.accText}}</td>
+<td class="wide">
+<sc-if value="{{r.transfer}}" hint-placeholder-val="{{ false }}"><span class="mut">Keine Kategorie</span></sc-if>
+<sc-if value="{{r.single}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; align-items: center; gap: 8px">
+<select class="inp" aria-label="{{r.catLabel}}" style="flex: 0 0 172px; padding: 0 10px" value="{{r.cat}}" onChange="{{r.setCat}}"><option value="Ohne Kategorie">Ohne Kategorie</option><sc-for list="{{real}}" as="c" hint-placeholder-count="3"><option value="{{c}}">{{c}}</option></sc-for></select>
+<sc-if value="{{r.unsure}}" hint-placeholder-val="{{ false }}"><span class="tag w">{{r.conf}}&nbsp;% sicher</span><button type="button" class="btn q" onClick="{{r.ok}}" aria-label="{{r.okLabel}}">Passt</button></sc-if>
+<sc-if value="{{r.sure}}" hint-placeholder-val="{{ false }}"><span class="mut" style="font-size: 14px">KI, {{r.conf}}&nbsp;%</span></sc-if>
+</div>
+</sc-if>
+</td>
+<td class="n"><div style="font-weight: {{r.w}}">{{r.amt}}</div><sc-if value="{{r.pend}}" hint-placeholder-val="{{ false }}"><div class="mut" style="font-size: 14px">Vorgemerkt</div></sc-if></td>
+<td><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--edge)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: block; margin-left: auto"><path d="M6 3.500 10.500 8 6 12.500"></path></svg></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<sc-if value="{{empty}}" hint-placeholder-val="{{ false }}"><p style="padding: 32px 0">Kein Umsatz passt zu diesen Filtern. Ändere die Suche oder setze die Filter zurück.</p></sc-if>
+</section>
+</main>
+<sc-if value="{{detail}}" hint-placeholder-val="{{ false }}">
+<aside class="detail" aria-labelledby="dt" onKeyDown="{{key}}">
+<div class="detail-in">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+<div style="display: flex; align-items: center; gap: 4px">
+<button type="button" class="btn i" aria-label="Vorheriger Umsatz" disabled="{{x.first}}" onClick="{{x.prev}}"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.500 9 6.500l5 5"></path></svg></button>
+<button type="button" class="btn i" aria-label="Nächster Umsatz" disabled="{{x.last}}" onClick="{{x.next}}"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.500l5 5 5-5"></path></svg></button>
+<span class="mut" style="padding-left: 8px">{{x.pos}}</span>
+</div>
+<button type="button" id="detail-close" class="btn i" aria-label="Details schließen" onClick="{{close}}"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l10 10M14 4 4 14"></path></svg></button>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h2 id="dt" style="overflow-wrap: anywhere">{{x.who}}</h2>
+<div style="font-size: 36px; line-height: 1.15; font-weight: 700; letter-spacing: -0.025em">{{x.amt}}</div>
+<p class="mut">{{x.line}}</p>
+<sc-if value="{{x.pend}}" hint-placeholder-val="{{ false }}"><p style="margin-top: 8px"><strong>Vorgemerkt.</strong> Die Bank hat den Umsatz angekündigt, aber noch nicht gebucht. Im Kontostand fehlt er noch.</p></sc-if>
+</div>
+
+<sc-if value="{{x.single}}" hint-placeholder-val="{{ true }}">
+<section aria-labelledby="dk" class="{{x.catCls}}">
+<h3 id="dk">Kategorie</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<select class="inp" aria-labelledby="dk" style="flex: 1 1 200px; width: auto" value="{{x.cat}}" onChange="{{x.setCat}}"><option value="Ohne Kategorie">Ohne Kategorie</option><sc-for list="{{real}}" as="c" hint-placeholder-count="3"><option value="{{c}}">{{c}}</option></sc-for></select>
+<sc-if value="{{x.unsure}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn p" onClick="{{x.ok}}">Passt</button></sc-if>
+</div>
+<p>{{x.by}}</p>
+</section>
+</sc-if>
+
+<sc-if value="{{x.transfer}}" hint-placeholder-val="{{ false }}">
+<p class="box">Umbuchungen haben keine Kategorie und zählen nicht im Monatsbericht.</p>
+
+<section aria-labelledby="tb" style="display: flex; flex-direction: column; gap: 4px">
+<h3 id="tb">Buchung</h3>
+<dl class="dl">
+<div><dt>Status</dt><dd style="white-space: pre-line">{{x.tStatus}}</dd></div>
+<div><dt>Verwendungszweck</dt><dd style="white-space: pre-line">{{x.tWhat}}</dd></div>
+</dl>
+</section>
+
+<sc-for list="{{x.parties}}" as="p" hint-placeholder-count="2">
+<section aria-label="{{p.role}}" style="display: flex; flex-direction: column; gap: 4px">
+<h3>{{p.role}}</h3>
+<dl class="dl">
+<div><dt>Konto</dt><dd>{{p.acc}}</dd></div>
+<div><dt>IBAN</dt><dd><span style="display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px"><span>{{p.iban}}</span><button type="button" class="btn q" style="margin: -11px 0; padding: 0" onClick="{{p.copy}}" aria-label="{{p.copyLabel}}">{{p.copyText}}</button></span></dd></div>
+<div><dt>Buchungsdatum</dt><dd>{{p.d}}</dd></div>
+<div><dt>Wertstellung</dt><dd>{{p.val}}</dd></div>
+</dl>
+</section>
+</sc-for>
+
+<section aria-labelledby="to" style="display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); padding-top: 24px">
+<h3 id="to">{{x.tabHead}}</h3>
+<sc-if value="{{x.hasTabs}}" hint-placeholder-val="{{ true }}">
+<div role="tablist" aria-labelledby="to" class="tabs" onKeyDown="{{x.tabKey}}">
+<sc-for list="{{x.tabs}}" as="b" hint-placeholder-count="2"><button type="button" role="tab" id="{{b.id}}" class="tab" aria-selected="{{b.on}}" aria-controls="tab-panel" tabindex="{{b.ti}}" onClick="{{b.pick}}">{{b.t}}</button></sc-for>
+</div>
+<div role="tabpanel" id="tab-panel" aria-labelledby="{{x.tabId}}">
+<dl class="dl raw">
+<sc-for list="{{x.tabRaw}}" as="o" hint-placeholder-count="6"><div><dt>Spalte {{o.n}}</dt><dd style="color: {{o.ink}}">{{o.v}}</dd></div></sc-for>
+</dl>
+</div>
+</sc-if>
+<sc-if value="{{x.tabMissing}}" hint-placeholder-val="{{ false }}"><p class="mut">{{x.tabMissing}}</p></sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{x.single}}" hint-placeholder-val="{{ true }}">
+<section aria-labelledby="db" style="display: flex; flex-direction: column; gap: 4px">
+<h3 id="db">Buchung</h3>
+<dl class="dl">
+<div><dt>Konto</dt><dd>{{x.acc}}</dd></div>
+<div><dt>Status</dt><dd>{{x.status}}</dd></div>
+<div><dt>Buchungsdatum</dt><dd>{{x.d}}</dd></div>
+<div><dt>Wertstellung</dt><dd>{{x.val}}</dd></div>
+</dl>
+</section>
+
+<section aria-labelledby="dg" style="display: flex; flex-direction: column; gap: 4px">
+<h3 id="dg">Gegenüber</h3>
+<dl class="dl">
+<div><dt>Name</dt><dd>{{x.who}}</dd></div>
+<div><dt>IBAN</dt><dd><sc-if value="{{x.hasIban}}" hint-placeholder-val="{{ true }}"><span style="display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px"><span>{{x.iban}}</span><button type="button" class="btn q" style="margin: -11px 0; padding: 0" onClick="{{x.copy}}" aria-label="IBAN kopieren">{{x.copyText}}</button></span></sc-if><sc-if value="{{x.noIban}}" hint-placeholder-val="{{ false }}"><span class="mut">Von der Bank nicht angegeben</span></sc-if></dd></div>
+<div><dt>Verwendungszweck</dt><dd style="white-space: pre-line">{{x.what}}</dd></div>
+</dl>
+</section>
+
+<section aria-labelledby="do" style="display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px">
+<h3 id="do">Originalzeile aus dem Kontoauszug</h3>
+<sc-if value="{{x.hasRaw}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn q" aria-expanded="{{x.rawOpen}}" onClick="{{x.toggleRaw}}">{{x.rawBtn}}</button></sc-if>
+</div>
+<sc-if value="{{x.noRaw}}" hint-placeholder-val="{{ false }}"><p class="mut">{{x.rawText}}</p></sc-if>
+<sc-if value="{{x.rawOpen}}" hint-placeholder-val="{{ false }}">
+<dl class="dl raw">
+<sc-for list="{{x.raw}}" as="o" hint-placeholder-count="6"><div><dt>Spalte {{o.n}}</dt><dd style="color: {{o.ink}}">{{o.v}}</dd></div></sc-for>
+</dl>
+</sc-if>
+</section>
+</sc-if>
+<p class="mut" style="font-size: 14px">Interne Umsatznummer {{x.nr}}</p>
+</div>
+</aside>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"openId":{"editor":null,"default":""},"half":{"editor":null,"default":""},"$preview":{"width":1440,"height":1420}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const G = 'Girokonto', V = 'Kartenzahlung vom ';
+    const T = [
+      ['2026-12-22', 'Elektro Brandt', V + '22.12.', G, 'Einkäufe', 62, -34.9, 1],
+      ['2026-12-22', 'Bäckerei Lenz', V + '22.12.', G, 'Lebensmittel', 91, -12.5, 1],
+      ['2026-12-21', 'Kino am Park', V + '19.12.', G, 'Freizeit', 92, -27],
+      ['2026-12-21', 'Trattoria Sole', V + '20.12.', G, 'Restaurants', 94, -41.8],
+      ['2026-12-21', 'Markthalle Nord', V + '19.12.', G, 'Lebensmittel', 38, -63.27],
+      ['2026-12-18', 'Kiosk 14', V + '17.12.', G, 'Ohne Kategorie', 0, -24.9],
+      ['2026-12-17', 'Ladepark Süd', 'Ladevorgang vom 16.12.', G, 'Mobilität', 88, -18.6],
+      ['2026-12-17', 'Onlinehandel Kranich', 'Bestellung 4471', G, 'Einkäufe', 48, -79.95],
+      ['2026-12-16', 'Eigenes Tagesgeld', 'Sparen Dezember', G, '', 0, -400],
+      ['2026-12-16', 'Girokonto', 'Sparen Dezember', 'Tagesgeld', '', 0, 400],
+      ['2026-12-15', 'Muster GmbH', 'Gehalt Dezember', G, 'Gehalt', 0, 2940],
+      ['2026-12-14', 'Apotheke am Ring', V + '12.12.', G, 'Gesundheit', 96, -18.4],
+      ['2026-12-11', 'Klangwelt', 'Monatsabo', G, 'Freizeit', 55, -9.99],
+      ['2026-12-11', 'Imbiss am Markt', V + '10.12.', G, 'Restaurants', 42, -14.2],
+      ['2026-12-01', 'Hausverwaltung Klee', 'Miete Dezember 2026\nWohnung 4, Lindenweg 12', G, 'Wohnen', 0, -1085]
+    ].map(([iso, who, what, acc, cat, conf, a, pend], id) => ({ id, iso, who, what, acc, cat, conf, a, pend: !!pend, pair: id === 8 ? 9 : id === 9 ? 8 : null }));
+    this.state = { T, q: '', acc: '', cat: '', von: '', bis: '', f: {}, sel: {} };
+  }
+  upd(ids, p) { this.setState((s) => ({ T: s.T.map((t) => ids.includes(t.id) ? { ...t, ...p } : t) })); }
+  componentDidUpdate() {
+    const now = this.state.open, was = this.was;
+    if (now === was) return;
+    this.was = now;
+    const id = now === null ? 'u' + this.back : was === undefined || was === null ? 'detail-close' : null;
+    const el = id && document.getElementById(id);
+    if (el) el.focus({ preventScroll: true });
+  }
+  look(t, p, eur) {
+    // Ohne Kontofilter hat eine Umbuchung kein Vorzeichen, mit Filter zählt die Sicht des gewählten Kontos.
+    const me = p && this.state.acc === p.acc ? p : t, amt = p && !this.state.acc ? eur(Math.abs(t.a)).slice(1) : eur(me.a), who = p ? 'Umbuchung' : t.who;
+    return { who, amt, w: me.a > 0 ? 750 : 500, pend: t.pend || !!(p && p.pend), accText: p ? t.acc + ' an ' + p.acc : t.acc, openLabel: (p ? 'Umbuchung von ' + t.acc + ' an ' + p.acc : who) + ', ' + amt + ', Details' };
+  }
+  detail(o, vis, { eur, de, go, un }) {
+    const s = this.state, i = vis.findIndex((t) => t.id === o.id), pair = o.pair === null ? null : s.T.find((t) => t.id === o.pair);
+    const card = o.what.startsWith('Kartenzahlung');
+    const own = { Girokonto: 'DE00 0000 0000 0000 0000 01', Tagesgeld: 'DE00 0000 0000 0000 0000 02' };
+    const iban = pair ? own[pair.acc] : card ? '' : 'DE00 0000 0000 0000 0000 ' + (10 + o.id);
+    const short = (iso) => de(iso).replace('.20', '.');
+    // Umbuchung: beide Seiten zeigen dieselbe Ansicht. Ohne eigenen Kontoauszug übernimmt eine Seite die Daten der anderen.
+    const known = (t) => t.id !== 9 || !this.props.half;
+    const val = (t) => t.id === 9 && known(t) ? '2026-12-17' : t.iso;
+    const rowOf = (t, ib) => [short(t.iso), short(val(t)), t.pend ? 'Vorgemerkt' : 'Gebucht', t.a < 0 ? 'Gregor' : t.who, t.a < 0 ? t.who : 'Gregor', t.what.replace('\n', ' '), t.a < 0 ? 'Ausgang' : 'Eingang', ib.replace(/ /g, ''), eur(t.a).replace('−', '-').replace('+', '').replace(' €', ''), '', '', ''];
+    const cells = (a) => a.map((v, n) => ({ n: n + 1, v: v || 'leer', ink: v ? 'var(--ink)' : 'var(--mut)' }));
+    const raw = rowOf(o, iban);
+    const two = pair ? [o, pair].sort((a, b) => a.a - b.a) : [];
+    const both = (g) => { const [a, b] = two.map(g); return a === b ? a : two[0].acc + ': ' + a + '\n' + two[1].acc + ': ' + b; };
+    const stat = (t) => (t.pend ? 'Vorgemerkt' : 'Gebucht');
+    const have = two.filter(known), miss = two.filter((t) => !known(t));
+    const tab = have.find((t) => t.id === s.tab) || have.find((t) => t.acc === s.acc) || have[0];
+    const pickTab = (t) => { this.setState({ tab: t.id }); const el = document.getElementById('tab-' + t.id); if (el) el.focus({ preventScroll: true }); };
+    const copyIban = (v) => { try { navigator.clipboard.writeText(v.replace(/ /g, '')).then(() => this.setState({ copied: v }), () => {}); } catch (e) {} };
+    const before = i > 0 ? vis[i - 1] : undefined, after = i < 0 ? undefined : vis[i + 1];
+    const rawOpen = (s.raw === undefined ? !!this.props.openId : s.raw);
+    const none = o.cat === 'Ohne Kategorie';
+    return {
+      ...o, who: pair ? 'Umbuchung' : o.who, amt: pair ? eur(Math.abs(o.a)).slice(1) : eur(o.a), pend: o.pend || !!(pair && pair.pend), d: de(o.iso), val: de(val(o)), status: stat(o),
+      line: pair ? 'Von ' + two[0].acc + ' an ' + two[1].acc : o.acc + ', ' + de(o.iso),
+      pos: i < 0 ? 'Nicht in der gefilterten Liste' : (i + 1) + ' von ' + vis.length, first: !before, last: !after,
+      prev: () => before && go(before.id), next: () => after && go(after.id),
+      single: !pair, transfer: !!pair, unsure: un(o), catCls: un(o) ? 'box w' : 'box',
+      by: none ? 'Weder du noch die KI haben eine Kategorie zugeordnet.' : o.conf ? 'Von der KI zugeordnet, zu ' + o.conf + ' % sicher.' + (un(o) ? ' Bestätige die Kategorie oder wähle eine andere.' : '') : 'Von dir zugeordnet.',
+      setCat: (e) => this.upd([o.id], { cat: e.target.value, conf: 0 }), ok: () => this.upd([o.id], { conf: 0 }),
+      tStatus: pair ? both(stat) : '', tWhat: pair ? both((t) => t.what) : '',
+      parties: two.map((t, n) => ({ role: n ? 'Empfänger' : 'Sender', acc: t.acc, iban: own[t.acc], d: de(t.iso), val: de(val(t)), copy: () => copyIban(own[t.acc]), copyText: s.copied === own[t.acc] ? 'Kopiert' : 'Kopieren', copyLabel: 'IBAN von ' + t.acc + ' kopieren' })),
+      tabHead: have.length === 1 ? 'Originalzeile aus dem Kontoauszug' : 'Originalzeilen aus den Kontoauszügen',
+      hasTabs: have.length > 0, tabs: have.map((t) => ({ id: 'tab-' + t.id, t: t.acc, on: t === tab, ti: t === tab ? 0 : -1, pick: () => pickTab(t) })),
+      tabId: tab ? 'tab-' + tab.id : undefined, tabRaw: tab ? cells(rowOf(tab, own[tab.id === o.id ? pair.acc : o.acc])) : [],
+      tabKey: (e) => { if (have.length > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); pickTab(have.find((t) => t !== tab)); } },
+      tabMissing: miss.length ? 'Noch kein Kontoauszug von ' + miss.map((t) => t.acc).join(' und ') + ' enthält diese Umbuchung.' : '',
+      iban, hasIban: !!iban, noIban: !iban, copyText: s.copied === iban ? 'Kopiert' : 'Kopieren', copy: () => copyIban(iban),
+      hasRaw: true, noRaw: false, rawOpen, rawBtn: rawOpen ? 'Ausblenden' : 'Anzeigen', toggleRaw: () => this.setState({ raw: !rawOpen }), raw: cells(raw),
+      nr: 1284 - (o.id === 9 ? 8 : o.id)
+    };
+  }
+  renderVals() {
+    const s = this.state, un = (t) => t.conf > 0 && t.conf < 70;
+    const real = ['Einkäufe', 'Freizeit', 'Gehalt', 'Gesundheit', 'Lebensmittel', 'Mobilität', 'Reisen', 'Restaurants', 'Versicherungen', 'Wohnen'];
+    const F = { u: un, v: (t) => t.pend, k: (t) => t.conf > 0 };
+    // Eine Umbuchung hat zwei Seiten, steht in der Liste aber einmal: als Zeile des Senders. Filter treffen sie über beide Seiten.
+    const other = (t) => (t.pair === null ? null : s.T.find((v) => v.id === t.pair));
+    const main = s.T.filter((t) => t.pair === null || t.a < 0);
+    const hit = (t) => (t.who + ' ' + t.what + (t.pair === null ? '' : ' Umbuchung ' + t.acc)).toLowerCase().includes(s.q.toLowerCase()) && (!s.acc || t.acc === s.acc) && (!s.cat || t.cat === s.cat) && (!s.von || t.iso >= s.von) && (!s.bis || t.iso <= s.bis) && Object.keys(F).every((k) => !s.f[k] || F[k](t));
+    const vis = main.filter((t) => hit(t) || (other(t) && hit(other(t))));
+    const ids = s.T.filter((t) => s.sel[t.id] && t.pair === null).map((t) => t.id);
+    const pick = vis.filter((t) => t.pair === null);
+    const cur = s.open === undefined ? (this.props.openId ? Number(this.props.openId) : null) : s.open;
+    const o = cur === null ? undefined : s.T.find((t) => t.id === cur);
+    const de = (iso) => iso.split('-').reverse().join('.');
+    const go = (id) => this.setState({ open: id, copied: false, tab: undefined });
+    const eur = (n) => (n > 0 ? '+' : '−') + Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' €';
+    const set = (k) => (e) => this.setState({ [k]: e.target.value });
+    return {
+      root: 'fm split ' + (this.props.theme ?? 'hell'),
+      q: s.q, acc: s.acc, cat: s.cat, von: s.von, bis: s.bis,
+      setQ: set('q'), setAcc: set('acc'), setCat: set('cat'), setVon: set('von'), setBis: set('bis'),
+      real, cats: ['Ohne Kategorie', ...real],
+      assign: () => this.upd(s.T.filter((t) => t.cat === 'Ohne Kategorie').map((t) => t.id), { cat: 'Lebensmittel', conf: 51 }),
+      chips: [['u', 'Nur unsichere'], ['v', 'Nur vorgemerkte'], ['k', 'Nur von der KI zugeordnete']].map(([k, t]) => ({ t, n: main.filter((t) => F[k](t) || (other(t) && F[k](other(t)))).length, on: !!s.f[k], cls: s.f[k] ? 'chip on' : 'chip', pick: () => this.setState({ f: { ...s.f, [k]: !s.f[k] } }) })),
+      filtered: !!(s.q || s.acc || s.cat || s.von || s.bis || Object.values(s.f).some(Boolean)),
+      reset: () => this.setState({ q: '', acc: '', cat: '', von: '', bis: '', f: {} }),
+      count: vis.length === 1 ? '1 Umsatz' : vis.length + ' Umsätze',
+      noSel: !ids.length, hasSel: ids.length > 0, selText: ids.length + ' ausgewählt',
+      clearSel: () => this.setState({ sel: {} }),
+      bulk: (e) => { if (e.target.value) { this.upd(ids, { cat: e.target.value, conf: 0 }); this.setState({ sel: {} }); } },
+      allSel: pick.length > 0 && pick.every((t) => s.sel[t.id]),
+      toggleAll: (e) => this.setState({ sel: e.target.checked ? Object.fromEntries(pick.map((t) => [t.id, true])) : {} }),
+      empty: !vis.length,
+      tcls: o ? 't list compact' : 't list',
+      detail: !!o, x: o ? this.detail(o, vis, { eur, de, go, un }) : { parties: [], tabs: [], tabRaw: [], raw: [] },
+      close: () => { this.back = cur; this.setState({ open: null }); },
+      key: (e) => { if (e.key === 'Escape') { this.back = cur; this.setState({ open: null }); } },
+      rows: vis.map((t) => ({
+        ...t, d: de(t.iso), bid: 'u' + t.id, cls: t.id === cur ? 'on' : '', isOpen: t.id === cur, single: t.pair === null, transfer: t.pair !== null,
+        sub: o ? (t.pair !== null ? t.acc + ' an ' + other(t).acc : t.cat + (un(t) ? ', ' + t.conf + ' % sicher' : '')) : t.what.split('\n')[0],
+        ...this.look(t, other(t), eur), open: () => go(t.id),
+        rowOpen: (e) => { if (!e.target.closest('button, input, select')) go(t.id); }, 
+        unsure: un(t), sure: t.conf >= 70, sel: !!s.sel[t.id],
+        selLabel: t.who + ' auswählen', catLabel: 'Kategorie für ' + t.who, okLabel: 'Kategorie für ' + t.who + ' bestätigen',
+        toggle: () => this.setState({ sel: { ...s.sel, [t.id]: !s.sel[t.id] } }),
+        setCat: (e) => this.upd([t.id], { cat: e.target.value, conf: 0 }),
+        ok: () => this.upd([t.id], { conf: 0 })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

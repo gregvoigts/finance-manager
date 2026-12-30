@@ -1,0 +1,35 @@
+# A fixed name keeps the data volume the same even if the directory is renamed.
+name: finance-manager
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      ConnectionStrings__Database: Host=db;Database=financemanager;Username=postgres;Password=${POSTGRES_PASSWORD:?Set it in .env};GSS Encryption Mode=Disable
+    # Lets the app reach an AI server on this machine. Docker Desktop knows the name anyway, Linux does not.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Publishes no port on purpose: only the app may reach the database.
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: financemanager
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set it in .env}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Via TCP, because the temporary server during first setup listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "postgres"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  db-data:

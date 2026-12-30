@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Übersicht</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./fm.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="{{root}}" style="display: flex; flex-wrap: wrap; min-height: 100vh">
+<div style="flex: 1 1 248px"><dc-import name="Nav" active="Main" hint-size="100%,520px"></dc-import></div>
+<main style="flex: 999 1 560px; min-width: 0; background: var(--surf); padding: 40px clamp(20px, 4vw, 56px) 56px; display: flex; flex-direction: column; gap: 48px">
+
+<header style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center">
+<h1>Übersicht</h1>
+<a class="btn p" href="Import.dc.html">Umsätze importieren</a>
+</header>
+
+<section aria-labelledby="monat" style="display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: baseline">
+<h2 id="monat">Im Dezember sind bisher 841,06 € übrig</h2>
+<a href="Monatsbericht.dc.html">Monatsbericht öffnen</a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 16px"><span>Einnahmen</span><strong>2.940,00 €</strong></div>
+<div style="height: 44px; border-radius: 6px; background: var(--in)"></div>
+<div style="display: flex; gap: 2px; height: 72px; margin-top: 2px">
+<sc-for list="{{segs}}" as="s" hint-placeholder-count="7">
+<div title="{{s.tip}}" onMouseEnter="{{s.enter}}" onMouseLeave="{{leave}}" style="flex: {{s.v}} 1 0; min-width: 0; border-radius: 6px; background: var(--out); color: var(--on-out); opacity: {{s.op}}; overflow: hidden; display: flex; align-items: center; padding-left: {{s.pad}}; font-weight: 650">{{s.label}}</div>
+</sc-for>
+<div style="flex: 841.06 1 0; min-width: 0; border-radius: 6px; border: 2px dashed var(--edge); display: flex; align-items: center; padding-left: 14px; font-weight: 650; overflow: hidden">Übrig</div>
+</div>
+<div style="display: flex; justify-content: space-between; gap: 16px"><span>Ausgaben</span><strong>2.098,94 €</strong></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 40px">
+<sc-for list="{{segs}}" as="s" hint-placeholder-count="7">
+<div onMouseEnter="{{s.enter}}" onMouseLeave="{{leave}}" style="display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line)">
+<div><div style="font-weight: 600">{{s.name}}</div><div class="mut" style="font-size: 14px">November {{s.prev}}</div></div>
+<div style="font-weight: 600; white-space: nowrap">{{s.amt}}</div>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section aria-labelledby="konten" style="display: flex; flex-direction: column; gap: 12px">
+<h2 id="konten">Kontostände</h2>
+<div class="scroll">
+<table class="t" style="min-width: 560px">
+<thead><tr><th scope="col" style="width: 34%">Konto</th><th scope="col" style="width: 20%">Stand vom</th><th scope="col" class="n" style="width: 20%">Kontostand</th><th scope="col" class="n" style="width: 26%">Inkl. Vormerkungen</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 600">Girokonto</th><td class="mut">22.12.2026</td><td class="n">1.842,16 €</td><td class="n">1.794,76 €</td></tr>
+<tr><th scope="row" style="font-weight: 600">Tagesgeld</th><td class="mut">16.12.2026</td><td class="n">6.400,00 €</td><td class="n">6.400,00 €</td></tr>
+</tbody>
+<tfoot><tr><th scope="row">Gesamt</th><td><br></td><td class="n" style="font-size: 22px">8.242,16 €</td><td class="n" style="font-size: 22px">8.194,76 €</td></tr></tfoot>
+</table>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 48px 56px">
+<section aria-labelledby="pruefen" style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px"><h2 id="pruefen">6 Zuordnungen prüfen</h2><a href="Umsaetze.dc.html">Alle prüfen</a></div>
+<table class="t">
+<tbody>
+<tr><th scope="row" style="width: 50%"><div style="font-weight: 600">Markthalle Nord</div><div class="mut" style="font-size: 14px">Lebensmittel?</div></th><td style="width: 24%"><span class="tag w">38 % sicher</span></td><td class="n" style="width: 26%">−63,27 €</td></tr>
+<tr><th scope="row"><div style="font-weight: 600">Onlinehandel Kranich</div><div class="mut" style="font-size: 14px">Einkäufe?</div></th><td><span class="tag w">48 % sicher</span></td><td class="n">−79,95 €</td></tr>
+<tr><th scope="row"><div style="font-weight: 600">Kiosk 14</div><div class="mut" style="font-size: 14px">Keine passende gefunden</div></th><td><span class="tag">Ohne Kategorie</span></td><td class="n">−24,90 €</td></tr>
+</tbody>
+</table>
+</section>
+<section aria-labelledby="letzte" style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px"><h2 id="letzte">Letzte Umsätze</h2><a href="Umsaetze.dc.html">Alle Umsätze</a></div>
+<table class="t">
+<tbody>
+<tr><th scope="row" style="width: 50%"><div style="font-weight: 600">Elektro Brandt</div><div class="mut" style="font-size: 14px">Einkäufe</div></th><td style="width: 24%"><span class="tag">Vorgemerkt</span></td><td class="n" style="width: 26%">−34,90 €</td></tr>
+<tr><th scope="row"><div style="font-weight: 600">Bäckerei Lenz</div><div class="mut" style="font-size: 14px">Lebensmittel</div></th><td><span class="tag">Vorgemerkt</span></td><td class="n">−12,50 €</td></tr>
+<tr><th scope="row"><div style="font-weight: 600">Kino am Park</div><div class="mut" style="font-size: 14px">Freizeit</div></th><td class="mut">21.12.</td><td class="n">−27,00 €</td></tr>
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["hell","dunkel"],"default":"hell"},"$preview":{"width":1440,"height":1120}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { h: null }; }
+  renderVals() {
+    const D = [['Wohnen', 1085, '1.085,00 €', '1.085,00 €'], ['Lebensmittel', 287.54, '287,54 €', '396,75 €'], ['Einkäufe', 268.73, '268,73 €', '342,18 €'], ['Versicherungen', 164.72, '164,72 €', '164,72 €'], ['Mobilität', 98.45, '98,45 €', '155,30 €'], ['Restaurants', 87.3, '87,30 €', '134,80 €'], ['Übrige Kategorien', 107.2, '107,20 €', '103,70 €']];
+    const h = this.state.h;
+    return {
+      root: 'fm ' + (this.props.theme ?? 'hell'),
+      leave: () => this.setState({ h: null }),
+      segs: D.map(([name, v, amt, prev], i) => ({ name, v, amt, prev, tip: name + ': ' + amt, label: i < 3 ? name : '', pad: i < 3 ? '10px' : '0px', op: h === null || h === i ? 1 : 0.35, enter: () => this.setState({ h: i }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

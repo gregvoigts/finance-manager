@@ -1,0 +1,147 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1120,
+      "title": "Übersicht",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "UebersichtDunkel.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1120,
+      "title": "Übersicht, dunkel",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Umsaetze.dc.html",
+      "x": 0,
+      "y": 1240,
+      "w": 1440,
+      "h": 1470,
+      "title": "Umsätze",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "UmsatzDetail.dc.html",
+      "x": 3040,
+      "y": 1240,
+      "w": 1440,
+      "h": 1590,
+      "title": "Umsatz im Detail",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "UmbuchungDetail.dc.html",
+      "x": 4560,
+      "y": 1240,
+      "w": 1440,
+      "h": 1690,
+      "title": "Umbuchung im Detail",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "UmbuchungEinAuszug.dc.html",
+      "x": 6080,
+      "y": 1240,
+      "w": 1440,
+      "h": 1690,
+      "title": "Umbuchung, ein Auszug fehlt",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Monatsbericht.dc.html",
+      "x": 1520,
+      "y": 1240,
+      "w": 1440,
+      "h": 1470,
+      "title": "Monatsbericht",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Import.dc.html",
+      "x": 0,
+      "y": 2830,
+      "w": 1440,
+      "h": 760,
+      "title": "Import",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Konten.dc.html",
+      "x": 1520,
+      "y": 2830,
+      "w": 1440,
+      "h": 760,
+      "title": "Konten",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Kategorien.dc.html",
+      "x": 0,
+      "y": 3710,
+      "w": 1440,
+      "h": 1010,
+      "title": "Kategorien",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "KI.dc.html",
+      "x": 1520,
+      "y": 3710,
+      "w": 1440,
+      "h": 1010,
+      "title": "KI-Einstellungen",
+      "expand": "fill",
+      "page": "app",
+      "is_interactive": true
+    },
+    {
+      "file": "Nav.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 248,
+      "h": 560,
+      "title": "Navigation",
+      "page": "bausteine"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [
+    {
+      "id": "app",
+      "name": "App"
+    },
+    {
+      "id": "bausteine",
+      "name": "Bausteine"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+*
+!backend/
+!frontend/
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/.env
+**/*.csv
