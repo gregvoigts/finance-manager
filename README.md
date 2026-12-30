@@ -22,11 +22,13 @@ You need Docker with the Compose plugin on an x86 machine.
    docker compose up -d --build
    ```
 
+   This builds the app from the code. To use the image of the latest release instead, run `docker compose pull app && docker compose up -d`.
+
 3. Open `http://<server>:8080`. To use another port, change `APP_PORT` in `.env`.
 
 4. Set your name and password on the page that appears. Do this right away: the first visitor becomes the admin.
 
-To update, get the new version of the code and repeat step 2. The app updates its database on startup.
+To update, get the new version of the code and repeat step 2. Every GitHub release publishes its image as `ghcr.io/gregvoigts/finance-manager`, tagged with the release's tag and `latest`. The app updates its database on startup.
 
 All data is in the Docker volume `finance-manager_db-data` and survives replacing the containers. `docker compose down -v` deletes it. Only the app is reachable from the network; Postgres is not.
 

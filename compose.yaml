@@ -3,6 +3,7 @@ name: finance-manager
 
 services:
   app:
+    image: ghcr.io/gregvoigts/finance-manager:latest
     build: .
     restart: unless-stopped
     ports:
